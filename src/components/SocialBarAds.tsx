@@ -23,7 +23,7 @@ interface SmartLinkState {
 }
 
 const SMARTLINK_STATE_KEY = 'mk-smartlink-nav-state';
-const SMARTLINK_COOLDOWN_MS = 60 * 1000; // 1 minute silent cooldown between Smart Link triggers
+const SMARTLINK_COOLDOWN_MS = 30 * 1000; // 30 seconds silent cooldown between Smart Link triggers
 const SMARTLINK_LOCAL_TTL_MS = 3 * 60 * 1000;
 const SMARTLINK_DOUBLE_TAP_GUARD_MS = 900;
 
@@ -358,7 +358,7 @@ export function SocialBarAds() {
       if (currentPath.startsWith('/erfan') || currentPath.startsWith('/admin')) return;
 
       const { state, fromLocalFallback } = readSmartLinkState();
-      if (state.status !== 'redirecting' || !state.targetUrl) return;
+      if (state.status !== 'redirecting') return;
 
       const elapsed = Date.now() - state.leftAt;
       if (elapsed < minAgeMs) return;
@@ -379,7 +379,7 @@ export function SocialBarAds() {
       const targetUrl = state.targetUrl;
       const isExternal = state.isExternal;
 
-      // Clear pending state & start 1-minute silent cooldown from return moment
+      // Clear pending state & start 30-second silent cooldown from return moment
       writeSmartLinkState({
         status: 'idle',
         targetUrl: '',
@@ -389,6 +389,7 @@ export function SocialBarAds() {
         nextIdx: state.nextIdx
       });
 
+      if (!targetUrl) return;
       const currentUrl = window.location.pathname + window.location.search + window.location.hash;
       if (!isExternal && targetUrl === currentUrl) return;
 
@@ -430,13 +431,23 @@ export function SocialBarAds() {
         return;
       }
 
-      const resolved = resolveNavigationTarget(target);
-      if (!resolved) return;
-
-      const currentUrl = window.location.pathname + window.location.search + window.location.hash;
-      if (!resolved.isExternal && resolved.url === currentUrl) {
-        return;
+      // Never hijack direct Admin Panel link access
+      const anchorEl = target.closest('a[href]') as HTMLAnchorElement | null;
+      if (anchorEl) {
+        try {
+          const parsedHref = new URL(anchorEl.href, window.location.origin);
+          if (
+            parsedHref.origin === window.location.origin &&
+            (parsedHref.pathname.startsWith('/erfan') || parsedHref.pathname.startsWith('/admin'))
+          ) {
+            return;
+          }
+        } catch {}
       }
+
+      const resolved = resolveNavigationTarget(target);
+      const currentUrl = window.location.pathname + window.location.search + window.location.hash;
+      const hasDistinctNavTarget = Boolean(resolved && (resolved.isExternal || resolved.url !== currentUrl));
 
       const now = Date.now();
       const { state } = readSmartLinkState();
@@ -447,7 +458,7 @@ export function SocialBarAds() {
           e.preventDefault();
           return;
         }
-        // Returned without prior pageshow event: reset and grant 1-minute silent cooldown
+        // Returned without prior pageshow event: reset and grant 30-second silent cooldown
         writeSmartLinkState({
           status: 'idle',
           targetUrl: '',
@@ -459,7 +470,7 @@ export function SocialBarAds() {
         return;
       }
 
-      // Silent 1-minute cooldown: let user browse/switch pages smoothly without triggering Smart Link
+      // Silent 30-second cooldown: let user browse/click/play smoothly without triggering Smart Link
       if (state.cooldownUntil > now) {
         return;
       }
@@ -476,8 +487,8 @@ export function SocialBarAds() {
 
       writeSmartLinkState({
         status: 'redirecting',
-        targetUrl: resolved.url,
-        isExternal: resolved.isExternal,
+        targetUrl: hasDistinctNavTarget && resolved ? resolved.url : '',
+        isExternal: hasDistinctNavTarget && resolved ? resolved.isExternal : false,
         leftAt: now,
         cooldownUntil: now + SMARTLINK_COOLDOWN_MS,
         nextIdx: (idx + 1) % links.length

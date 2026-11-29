@@ -243,7 +243,11 @@ export function VideoPage() {
         <section className="mt-2 overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-black/5 dark:bg-panel dark:ring-white/5">
           {isResolving ? (
             /* Smooth Fast Loading Spinner - Never show 'This video is not available' while resolving */
-            <div className="w-full flex flex-col items-center justify-center bg-black/10 dark:bg-[#121212]" style={{ aspectRatio: '16 / 9' }}>
+            <div
+              data-no-smartlink="true"
+              className="w-full flex flex-col items-center justify-center bg-black/10 dark:bg-[#121212]"
+              style={{ aspectRatio: '16 / 9' }}
+            >
               <div className="h-10 w-10 animate-spin rounded-full border-3 border-brand border-t-transparent" />
               <p className="mt-3 text-xs text-[#808080] animate-pulse">ভিডিও লোড হচ্ছে...</p>
             </div>
@@ -366,7 +370,6 @@ export function VideoPage() {
                 </button>
                 <button
                   type="button"
-                  data-no-smartlink="true"
                   onClick={onDownload}
                   className="flex items-center justify-center gap-1.5 py-2 text-[12px] sm:text-[12.5px] font-semibold text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 transition-all duration-100 ease-out hover:bg-emerald-50 dark:hover:bg-emerald-950/20 active:scale-95 select-none"
                   title="ভিডিও ডাউনলোড করুন"

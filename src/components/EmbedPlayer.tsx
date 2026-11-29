@@ -101,7 +101,11 @@ export function EmbedPlayer({ src, title, poster }: EmbedPlayerProps) {
   // If app is locked: completely unmount iframe and video so NO background playback/audio occurs
   if (isLocked) {
     return (
-      <div className="relative w-full bg-black flex flex-col items-center justify-center overflow-hidden" style={{ aspectRatio: '16 / 9' }}>
+      <div
+        data-no-smartlink="true"
+        className="relative w-full bg-black flex flex-col items-center justify-center overflow-hidden"
+        style={{ aspectRatio: '16 / 9' }}
+      >
         {poster && (
           <img
             src={poster}
@@ -122,7 +126,10 @@ export function EmbedPlayer({ src, title, poster }: EmbedPlayerProps) {
 
   if (!src) {
     return (
-      <div className="flex aspect-video w-full items-center justify-center gap-2 bg-black px-6 text-center text-sm text-white/60">
+      <div
+        data-no-smartlink="true"
+        className="flex aspect-video w-full items-center justify-center gap-2 bg-black px-6 text-center text-sm text-white/60"
+      >
         <AlertTriangleIcon size={16} />
         This video has no embed URL yet.
       </div>
@@ -150,7 +157,11 @@ export function EmbedPlayer({ src, title, poster }: EmbedPlayerProps) {
   }, []);
 
   return (
-    <div className="relative w-full bg-black overflow-hidden" style={{ aspectRatio: '16 / 9' }}>
+    <div
+      data-no-smartlink="true"
+      className="relative w-full bg-black overflow-hidden"
+      style={{ aspectRatio: '16 / 9' }}
+    >
       {/* Visual poster backdrop with revolving spinner while player initializes */}
       {!iframeLoaded && !isDirect && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black transition-opacity duration-300">
