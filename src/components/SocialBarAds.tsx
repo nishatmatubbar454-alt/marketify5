@@ -156,6 +156,8 @@ export function SocialBarAds() {
   }, [isPopupBlockedRoute, activeSocialBars]);
 
   const injectedNodesRef = useRef<Map<string, HTMLElement[]>>(new Map());
+  const activeSocialBarsRef = useRef(activeSocialBars);
+  activeSocialBarsRef.current = activeSocialBars;
   const smartLinksRef = useRef<string[]>([]);
   smartLinksRef.current = activeSmartLinks;
   const navigateRef = useRef(navigate);
@@ -165,12 +167,13 @@ export function SocialBarAds() {
   useEffect(() => {
     const HOST_ID = 'mk-global-ad-host';
     const BLOCK_STYLE_ID = 'mk-block-socialbar-overlay';
+    const bars = activeSocialBarsRef.current;
 
     if (!isPopupBlockedRoute) {
       document.getElementById(BLOCK_STYLE_ID)?.remove();
     }
 
-    if (isPopupBlockedRoute || activeSocialBars.length === 0) {
+    if (isPopupBlockedRoute || bars.length === 0) {
       injectedNodesRef.current.forEach((nodes) => {
         nodes.forEach((el) => el.remove());
       });
@@ -189,6 +192,8 @@ export function SocialBarAds() {
     }
 
     const desiredKeys = new Set<string>();
+    const seenScriptSrcs = new Set<string>();
+    const seenInlineCodes = new Set<string>();
 
     let htmlHost = document.getElementById(HOST_ID);
     if (!htmlHost) {
@@ -198,7 +203,7 @@ export function SocialBarAds() {
       document.body.appendChild(htmlHost);
     }
 
-    activeSocialBars.forEach((ad) => {
+    bars.forEach((ad) => {
       const parsed = parseAdSnippet(ad.script);
       const adHash = hashString(ad.script);
 
@@ -216,6 +221,19 @@ export function SocialBarAds() {
       }
 
       parsed.scripts.forEach((scriptNode, index) => {
+        const rawSrc = scriptNode.attrs.src || scriptNode.attrs.SRC || '';
+        const normalizedSrc = rawSrc ? (rawSrc.startsWith('//') ? `https:${rawSrc}` : rawSrc) : '';
+
+        // Prevent duplicate injection of the exact same ad zone script or inline snippet
+        if (normalizedSrc) {
+          if (seenScriptSrcs.has(normalizedSrc)) return;
+          seenScriptSrcs.add(normalizedSrc);
+        } else if (scriptNode.code) {
+          const codeHash = hashString(scriptNode.code);
+          if (seenInlineCodes.has(codeHash)) return;
+          seenInlineCodes.add(codeHash);
+        }
+
         const uniqueKey = `sb-js-${ad.id}-${index}-${adHash}`;
         desiredKeys.add(uniqueKey);
 
@@ -229,11 +247,9 @@ export function SocialBarAds() {
         }
 
         const scriptEl = document.createElement('script');
+        // Apply non-src attributes (such as data-zone, data-cfasync, async) before src
         Object.entries(scriptNode.attrs).forEach(([attrName, attrVal]) => {
-          if (attrName.toLowerCase() === 'src') {
-            const normalizedSrc = attrVal.startsWith('//') ? `https:${attrVal}` : attrVal;
-            scriptEl.setAttribute('src', normalizedSrc);
-          } else {
+          if (attrName.toLowerCase() !== 'src') {
             scriptEl.setAttribute(attrName, attrVal);
           }
         });
@@ -244,6 +260,9 @@ export function SocialBarAds() {
         scriptEl.dataset.socialbarKey = uniqueKey;
         scriptEl.dataset.adId = ad.id;
 
+        if (normalizedSrc) {
+          scriptEl.setAttribute('src', normalizedSrc);
+        }
         if (scriptNode.code) {
           scriptEl.text = scriptNode.code;
         }
@@ -267,7 +286,7 @@ export function SocialBarAds() {
         injectedNodesRef.current.delete(key);
       }
     }
-  }, [signature, isPopupBlockedRoute, activeSocialBars]);
+  }, [signature, isPopupBlockedRoute]);
 
   // 2. Smart Link Redirect (30s silent cooldown; skips video player container & admin routes; auto-returns on Back)
   useEffect(() => {
@@ -343,6 +362,11 @@ export function SocialBarAds() {
 
       const target = e.target as HTMLElement | null;
       if (!target) return;
+
+      // Allow floating Social Bar / external ad widgets rendered outside #root to handle their own clicks
+      if (!target.closest('#root') || target.closest('#mk-global-ad-host')) {
+        return;
+      }
 
       if (target.closest('[data-no-smartlink="true"], input, textarea, select, option')) {
         return;
