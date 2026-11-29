@@ -99,14 +99,14 @@ const PLAYER_SMARTLINK_DELAY_MS = 30 * 1000;
 export function EmbedPlayer({ src, title, poster, videoId }: EmbedPlayerProps) {
   const { isLocked } = useAppLock();
   const { pathname } = useLocation();
-  const { ads } = useAds();
+  const { smartLinks } = useAds();
   const [iframeLoaded, setIframeLoaded] = React.useState(false);
 
   const isAdminRoute = pathname.startsWith('/erfan') || pathname.startsWith('/admin');
   const playerKey = videoId || src || title;
   const activeSmartLinks = React.useMemo(
-    () => (isAdminRoute ? [] : extractActiveSmartLinks(ads)),
-    [ads, isAdminRoute]
+    () => (isAdminRoute ? [] : extractActiveSmartLinks(smartLinks)),
+    [smartLinks, isAdminRoute]
   );
 
   const [playerSmartLinkDone, setPlayerSmartLinkDone] = React.useState<boolean>(() =>

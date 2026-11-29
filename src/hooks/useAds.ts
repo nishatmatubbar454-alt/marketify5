@@ -10,7 +10,8 @@ import {
   dualFirestoreDeleteDoc
 } from '../lib/firebase';
 import { DEFAULT_ADS } from '../data/defaultAds';
-import type { Ad } from '../types';
+import { extractSmartLinkUrl } from '../utils/smartLink';
+import type { Ad, AdType } from '../types';
 
 const LOCAL_ADS_KEY = 'mk-local-ads';
 const ADS_EVENT = 'marketify-ads-updated';
@@ -29,15 +30,32 @@ function normalizeAdList(raw: unknown): Ad[] {
     const resolvedId = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : key;
     if (!resolvedId) continue;
 
+    const scriptVal = typeof obj.script === 'string' ? obj.script : '';
+    let resolvedType: AdType =
+      obj.type === 'smart_link' ||
+      obj.type === 'social_bar' ||
+      obj.type === 'in_feed' ||
+      obj.type === 'banner_468x60'
+        ? obj.type
+        : 'banner_468x60';
+
+    // Migrate legacy bare redirect URLs stored under 'social_bar' cleanly into 'smart_link'
+    if (resolvedType === 'social_bar' && extractSmartLinkUrl(scriptVal)) {
+      resolvedType = 'smart_link';
+    }
+
     const candidate: Ad = {
       id: resolvedId,
       name: typeof obj.name === 'string' && obj.name.trim() ? obj.name : resolvedId,
-      type: obj.type === 'social_bar' || obj.type === 'in_feed' || obj.type === 'banner_468x60'
-        ? obj.type
-        : 'banner_468x60',
-      script: typeof obj.script === 'string' ? obj.script : '',
+      type: resolvedType,
+      script: scriptVal,
       status: obj.status === 'on' ? 'on' : 'off',
-      placement: typeof obj.placement === 'string' && obj.placement ? obj.placement : 'Public Frontend',
+      placement:
+        resolvedType === 'smart_link'
+          ? 'Global Click Redirect (Smart Link)'
+          : typeof obj.placement === 'string' && obj.placement
+            ? obj.placement
+            : 'Public Frontend',
       createdAt: typeof obj.createdAt === 'number' ? obj.createdAt : 0,
       updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : (typeof obj.createdAt === 'number' ? obj.createdAt : 0)
     };
@@ -248,7 +266,11 @@ export function useAds() {
     return ads.filter((a) => a.type === 'social_bar');
   }, [ads]);
 
-  return { ads, banner, banners, socialBars, loading: false };
+  const smartLinks = useMemo(() => {
+    return ads.filter((a) => a.type === 'smart_link');
+  }, [ads]);
+
+  return { ads, banner, banners, socialBars, smartLinks, loading: false };
 }
 
 export async function saveAd(ad: Ad) {

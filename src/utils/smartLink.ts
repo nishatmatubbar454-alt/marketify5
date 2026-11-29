@@ -58,7 +58,7 @@ export function extractActiveSmartLinks(ads: Ad[]): string[] {
   const seen = new Set<string>();
   ads.forEach((ad) => {
     if (ad.status !== 'on' || !ad.script?.trim()) return;
-    if (ad.type !== 'social_bar') return;
+    if (ad.type !== 'smart_link') return;
     const url = extractSmartLinkUrl(ad.script);
     if (url && !seen.has(url)) {
       seen.add(url);

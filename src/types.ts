@@ -24,7 +24,7 @@ export interface Comment {
   createdAt: number;
 }
 
-export type AdType = 'banner_468x60' | 'social_bar' | 'in_feed';
+export type AdType = 'banner_468x60' | 'social_bar' | 'in_feed' | 'smart_link';
 
 export interface Ad {
   id: string;

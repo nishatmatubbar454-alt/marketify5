@@ -10,6 +10,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AppLockProvider } from './contexts/AppLockContext';
 import { AppLockScreen } from './components/lock/AppLockScreen';
 import { SocialBarAds } from './components/SocialBarAds';
+import { SmartLinkHandler } from './components/SmartLinkHandler';
 import { BottomNav } from './components/BottomNav';
 import { Home } from './pages/Home';
 import { VideoPage } from './pages/VideoPage';
@@ -63,6 +64,7 @@ export function App() {
           <AppLockScreen />
           <BrowserRouter>
           <SocialBarAds />
+          <SmartLinkHandler />
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/trending" element={<TrendingPage />} />

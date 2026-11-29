@@ -35,9 +35,9 @@
     "name": "Social Bar Ad #4",
     "placement": "Public Frontend",
     "script": "https://arwf.org/4/a9dd45ceacba879ba7dd8dd7d142cd6d",
-    "status": "on",
+    "status": "off",
     "type": "social_bar",
-    "updatedAt": 1794743801682
+    "updatedAt": 1795347830272
   },
   {
     "createdAt": 1795346054931,
@@ -45,9 +45,9 @@
     "name": "Social Bar Ad #5",
     "placement": "Public Frontend",
     "script": "<script src=\"https://quge5.com/88/tag.min.js\" data-zone=\"313845\" async data-cfasync=\"false\"></script>",
-    "status": "on",
+    "status": "off",
     "type": "social_bar",
-    "updatedAt": 1795346074010
+    "updatedAt": 1795347815081
   },
   {
     "createdAt": 1795346171882,
@@ -55,8 +55,48 @@
     "name": "Social Bar Ad #6",
     "placement": "Public Frontend",
     "script": "<script>(function(s){s.dataset.zone='12323169',s.src='https://al5sm.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>",
+    "status": "off",
+    "type": "social_bar",
+    "updatedAt": 1795347755575
+  },
+  {
+    "createdAt": 1795348159243,
+    "id": "ad_social_bar_1795348159243",
+    "name": "Social Bar Ad #6",
+    "placement": "Public Frontend",
+    "script": "<script data-cfasync=\"false\" src=\"https://brijmohan.org/14/a412679a12b000c8cd0a802095a46290\"></script>",
     "status": "on",
     "type": "social_bar",
-    "updatedAt": 1795346187598
+    "updatedAt": 1795348169634
+  },
+  {
+    "createdAt": 1795348224526,
+    "id": "ad_in_feed_1795348224526",
+    "name": "Native / In-Feed Ad #1",
+    "placement": "Public Feed & Video Page",
+    "script": "<script async=\"async\" data-cfasync=\"false\" src=\"https://bauval.org/21/3359dfb49d3904ef22e968fbd601bd0f\"></script>\n<div id=\"container-3359dfb49d3904ef22e968fbd601bd0f\"></div>",
+    "status": "off",
+    "type": "in_feed",
+    "updatedAt": 1795367494922
+  },
+  {
+    "createdAt": 1795694554890,
+    "id": "ad_social_bar_1795694554890",
+    "name": "Social Bar Ad #7",
+    "placement": "Public Frontend",
+    "script": "https://arwf.org/4/a9dd45ceacba879ba7dd8dd7d142cd6d",
+    "status": "on",
+    "type": "social_bar",
+    "updatedAt": 1795694567168
+  },
+  {
+    "createdAt": 1795792721747,
+    "id": "ad_social_bar_1795792721747",
+    "name": "Social Bar Ad #8",
+    "placement": "Public Frontend",
+    "script": "https://directyp.org/4/0528eb5bbadb356be7f6d70dabf938a7",
+    "status": "on",
+    "type": "social_bar",
+    "updatedAt": 1795792785584
   }
 ]
