@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAds } from '../hooks/useAds';
+import {
+  SMARTLINK_COOLDOWN_MS,
+  SMARTLINK_DOUBLE_TAP_GUARD_MS,
+  SMARTLINK_LOCAL_TTL_MS,
+  extractActiveSmartLinks,
+  extractSmartLinkUrl,
+  isImageUrl,
+  isLikelyJsUrl,
+  readSmartLinkState,
+  triggerSmartLinkRedirect,
+  writeSmartLinkState
+} from '../utils/smartLink';
 
 interface ParsedScriptNode {
   attrs: Record<string, string>;
@@ -13,93 +25,12 @@ interface ParsedAdSnippet {
   smartLinkUrl?: string;
 }
 
-interface SmartLinkState {
-  status: 'idle' | 'redirecting';
-  targetUrl: string;
-  isExternal: boolean;
-  leftAt: number;
-  cooldownUntil: number;
-  nextIdx: number;
-}
-
-const SMARTLINK_STATE_KEY = 'mk-smartlink-nav-state';
-const SMARTLINK_COOLDOWN_MS = 30 * 1000; // 30 seconds silent cooldown between Smart Link triggers
-const SMARTLINK_LOCAL_TTL_MS = 3 * 60 * 1000;
-const SMARTLINK_DOUBLE_TAP_GUARD_MS = 900;
-
-let memorySmartLinkState: SmartLinkState = {
-  status: 'idle',
-  targetUrl: '',
-  isExternal: false,
-  leftAt: 0,
-  cooldownUntil: 0,
-  nextIdx: 0
-};
-
-function parseSmartLinkState(raw: string | null): SmartLinkState | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<SmartLinkState>;
-    return {
-      status: parsed.status === 'redirecting' ? 'redirecting' : 'idle',
-      targetUrl: typeof parsed.targetUrl === 'string' ? parsed.targetUrl : '',
-      isExternal: Boolean(parsed.isExternal),
-      leftAt: typeof parsed.leftAt === 'number' ? parsed.leftAt : 0,
-      cooldownUntil: typeof parsed.cooldownUntil === 'number' ? parsed.cooldownUntil : 0,
-      nextIdx: typeof parsed.nextIdx === 'number' ? parsed.nextIdx : 0
-    };
-  } catch {
-    return null;
-  }
-}
-
-function readSmartLinkState(): { state: SmartLinkState; fromLocalFallback: boolean } {
-  try {
-    const sess = parseSmartLinkState(sessionStorage.getItem(SMARTLINK_STATE_KEY));
-    if (sess) {
-      memorySmartLinkState = sess;
-      return { state: sess, fromLocalFallback: false };
-    }
-    const loc = parseSmartLinkState(localStorage.getItem(SMARTLINK_STATE_KEY));
-    if (loc) {
-      memorySmartLinkState = loc;
-      return { state: loc, fromLocalFallback: true };
-    }
-  } catch {}
-  return { state: memorySmartLinkState, fromLocalFallback: false };
-}
-
-function writeSmartLinkState(next: SmartLinkState) {
-  memorySmartLinkState = next;
-  try {
-    const serialized = JSON.stringify(next);
-    sessionStorage.setItem(SMARTLINK_STATE_KEY, serialized);
-    localStorage.setItem(SMARTLINK_STATE_KEY, serialized);
-  } catch {}
-}
-
 function hashString(input: string): string {
   let hash = 5381;
   for (let i = 0; i < input.length; i++) {
     hash = ((hash << 5) + hash + input.charCodeAt(i)) | 0;
   }
   return (hash >>> 0).toString(36);
-}
-
-function isLikelyJsUrl(url: string): boolean {
-  const lower = url.toLowerCase().split('?')[0];
-  return (
-    lower.endsWith('.js') ||
-    lower.endsWith('.mjs') ||
-    lower.includes('tag.min.js') ||
-    lower.includes('invoke.js') ||
-    lower.includes('brijmohan.org')
-  );
-}
-
-function isImageUrl(url: string): boolean {
-  const lower = url.toLowerCase().split('?')[0].split('#')[0];
-  return /\.(png|jpe?g|gif|webp|svg|avif)$/.test(lower);
 }
 
 function parseAdSnippet(raw: string): ParsedAdSnippet {
@@ -140,13 +71,16 @@ function parseAdSnippet(raw: string): ParsedAdSnippet {
         htmlNodesMarkup: ''
       };
     }
-    if (!isImageUrl(normalizedUrl)) {
-      // Bare Smart Link / Direct Link URL (e.g. https://arwf.org/4/..., https://directyp.org/4/...)
+    const smartUrl = extractSmartLinkUrl(trimmed);
+    if (smartUrl) {
       return {
         scripts: [],
         htmlNodesMarkup: '',
-        smartLinkUrl: normalizedUrl
+        smartLinkUrl: smartUrl
       };
+    }
+    if (isImageUrl(normalizedUrl)) {
+      return { scripts: [], htmlNodesMarkup: '' };
     }
     return { scripts: [], htmlNodesMarkup: '' };
   }
@@ -159,7 +93,6 @@ function parseAdSnippet(raw: string): ParsedAdSnippet {
 }
 
 function resolveNavigationTarget(target: HTMLElement): { url: string; isExternal: boolean } | null {
-  // 1. Custom navigation element (e.g., search suggestions, pagination, center nav logo)
   const customEl = target.closest('[data-smartlink-target]') as HTMLElement | null;
   if (customEl) {
     const customUrl = (customEl.getAttribute('data-smartlink-target') || '').trim();
@@ -168,7 +101,6 @@ function resolveNavigationTarget(target: HTMLElement): { url: string; isExternal
     }
   }
 
-  // 2. Standard anchor / React Router Link
   const anchor = target.closest('a[href]') as HTMLAnchorElement | null;
   if (!anchor) return null;
 
@@ -211,21 +143,9 @@ export function SocialBarAds() {
     return socialBars.filter((ad) => ad.status === 'on' && Boolean(ad.script?.trim()));
   }, [socialBars]);
 
-  // Active Smart Link / Direct Link URLs (work before going to EVERY public page, NEVER in Admin Panel)
   const activeSmartLinks = useMemo(() => {
     if (isAdminRoute) return [] as string[];
-    const urls: string[] = [];
-    const seen = new Set<string>();
-    ads.forEach((ad) => {
-      if (ad.status !== 'on' || !ad.script?.trim()) return;
-      if (ad.type !== 'social_bar') return;
-      const parsed = parseAdSnippet(ad.script);
-      if (parsed.smartLinkUrl && !seen.has(parsed.smartLinkUrl)) {
-        seen.add(parsed.smartLinkUrl);
-        urls.push(parsed.smartLinkUrl);
-      }
-    });
-    return urls;
+    return extractActiveSmartLinks(ads);
   }, [ads, isAdminRoute]);
 
   const signature = useMemo(() => {
@@ -349,7 +269,7 @@ export function SocialBarAds() {
     }
   }, [signature, isPopupBlockedRoute, activeSocialBars]);
 
-  // 2. Pre-Page Smart Link Redirect + Auto-Return to Intended Page on Back
+  // 2. Smart Link Redirect (30s silent cooldown; skips video player container & admin routes; auto-returns on Back)
   useEffect(() => {
     if (isAdminRoute) return;
 
@@ -363,7 +283,6 @@ export function SocialBarAds() {
       const elapsed = Date.now() - state.leftAt;
       if (elapsed < minAgeMs) return;
 
-      // Ignore stale localStorage leftovers from closed sessions if opened fresh in a new tab
       if (fromLocalFallback && elapsed > SMARTLINK_LOCAL_TTL_MS) {
         writeSmartLinkState({
           status: 'idle',
@@ -404,10 +323,8 @@ export function SocialBarAds() {
       }
     };
 
-    // Check immediately on mount (handles full page reload when pressing Back)
     completePendingTargetOnReturn(0);
 
-    // Check on BFCache return (pageshow) and mobile WebView focus/visibility return
     const onPageShow = () => completePendingTargetOnReturn(0);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -452,13 +369,11 @@ export function SocialBarAds() {
       const now = Date.now();
       const { state } = readSmartLinkState();
 
-      // Prevent impatient double-tap while browser is transitioning to smart link
       if (state.status === 'redirecting') {
         if (now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
           e.preventDefault();
           return;
         }
-        // Returned without prior pageshow event: reset and grant 30-second silent cooldown
         writeSmartLinkState({
           status: 'idle',
           targetUrl: '',
@@ -470,14 +385,9 @@ export function SocialBarAds() {
         return;
       }
 
-      // Silent 30-second cooldown: let user browse/click/play smoothly without triggering Smart Link
       if (state.cooldownUntil > now) {
         return;
       }
-
-      const idx = Math.abs(state.nextIdx) % links.length;
-      const smartUrl = links[idx];
-      if (!smartUrl) return;
 
       e.preventDefault();
       e.stopPropagation();
@@ -485,20 +395,11 @@ export function SocialBarAds() {
         e.stopImmediatePropagation();
       }
 
-      writeSmartLinkState({
-        status: 'redirecting',
-        targetUrl: hasDistinctNavTarget && resolved ? resolved.url : '',
-        isExternal: hasDistinctNavTarget && resolved ? resolved.isExternal : false,
-        leftAt: now,
-        cooldownUntil: now + SMARTLINK_COOLDOWN_MS,
-        nextIdx: (idx + 1) % links.length
-      });
-
-      try {
-        window.location.assign(smartUrl);
-      } catch {
-        window.location.href = smartUrl;
-      }
+      triggerSmartLinkRedirect(
+        links,
+        hasDistinctNavTarget && resolved ? resolved.url : '',
+        hasDistinctNavTarget && resolved ? resolved.isExternal : false
+      );
     };
 
     window.addEventListener('pageshow', onPageShow);

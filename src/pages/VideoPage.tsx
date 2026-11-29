@@ -252,7 +252,12 @@ export function VideoPage() {
               <p className="mt-3 text-xs text-[#808080] animate-pulse">ভিডিও লোড হচ্ছে...</p>
             </div>
           ) : video?.embedUrl ? (
-            <EmbedPlayer src={video.embedUrl} title={video.title} poster={video.thumbnailUrl} />
+            <EmbedPlayer
+              src={video.embedUrl}
+              title={video.title}
+              poster={video.thumbnailUrl}
+              videoId={video.id}
+            />
           ) : video?.websiteUrl ? (
             <div className="grid aspect-video place-items-center px-6 text-center">
               <div>

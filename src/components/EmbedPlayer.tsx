@@ -1,12 +1,21 @@
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 import { AlertTriangleIcon, Lock } from 'lucide-react';
 import { isDirectLink } from '../utils/helpers';
 import { useAppLock } from '../contexts/AppLockContext';
+import { useAds } from '../hooks/useAds';
+import {
+  extractActiveSmartLinks,
+  isPlayerSmartLinkDone,
+  markPlayerSmartLinkDone,
+  triggerSmartLinkRedirect
+} from '../utils/smartLink';
 
 interface EmbedPlayerProps {
   src: string;
   title: string;
   poster?: string;
+  videoId?: string;
 }
 
 export function extractEmbedUrl(url: string): string {
@@ -85,9 +94,25 @@ export function extractEmbedUrl(url: string): string {
   return processed;
 }
 
-export function EmbedPlayer({ src, title, poster }: EmbedPlayerProps) {
+const PLAYER_SMARTLINK_DELAY_MS = 30 * 1000;
+
+export function EmbedPlayer({ src, title, poster, videoId }: EmbedPlayerProps) {
   const { isLocked } = useAppLock();
+  const { pathname } = useLocation();
+  const { ads } = useAds();
   const [iframeLoaded, setIframeLoaded] = React.useState(false);
+
+  const isAdminRoute = pathname.startsWith('/erfan') || pathname.startsWith('/admin');
+  const playerKey = videoId || src || title;
+  const activeSmartLinks = React.useMemo(
+    () => (isAdminRoute ? [] : extractActiveSmartLinks(ads)),
+    [ads, isAdminRoute]
+  );
+
+  const [playerSmartLinkDone, setPlayerSmartLinkDone] = React.useState<boolean>(() =>
+    isPlayerSmartLinkDone(playerKey)
+  );
+  const [playerArmReady, setPlayerArmReady] = React.useState(false);
 
   React.useEffect(() => {
     setIframeLoaded(false);
@@ -97,6 +122,54 @@ export function EmbedPlayer({ src, title, poster }: EmbedPlayerProps) {
     }, 2200);
     return () => clearTimeout(timer);
   }, [src]);
+
+  React.useEffect(() => {
+    const alreadyDone = isPlayerSmartLinkDone(playerKey);
+    setPlayerSmartLinkDone(alreadyDone);
+    setPlayerArmReady(false);
+
+    if (alreadyDone || isAdminRoute || isLocked || !src) return;
+
+    // Wait exactly 30 seconds after video starts before allowing the 1-time player Smart Link click
+    const armTimer = window.setTimeout(() => {
+      if (!isPlayerSmartLinkDone(playerKey)) {
+        setPlayerArmReady(true);
+      }
+    }, PLAYER_SMARTLINK_DELAY_MS);
+
+    return () => window.clearTimeout(armTimer);
+  }, [playerKey, isAdminRoute, isLocked, src]);
+
+  React.useEffect(() => {
+    const exitFs = () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      if ((document as any).webkitFullscreenElement) {
+        (document as any).webkitExitFullscreen?.();
+      }
+    };
+    document.addEventListener('fullscreenchange', exitFs);
+    document.addEventListener('webkitfullscreenchange', exitFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', exitFs);
+      document.removeEventListener('webkitfullscreenchange', exitFs);
+    };
+  }, []);
+
+  const handlePlayerOneTimeSmartLinkClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    markPlayerSmartLinkDone(playerKey);
+    setPlayerSmartLinkDone(true);
+    setPlayerArmReady(false);
+
+    if (activeSmartLinks.length > 0 && !isAdminRoute) {
+      const returnTarget = window.location.pathname + window.location.search + window.location.hash;
+      triggerSmartLinkRedirect(activeSmartLinks, returnTarget, false);
+    }
+  };
 
   // If app is locked: completely unmount iframe and video so NO background playback/audio occurs
   if (isLocked) {
@@ -138,23 +211,8 @@ export function EmbedPlayer({ src, title, poster }: EmbedPlayerProps) {
 
   const isDirect = isDirectLink(src) || src.match(/\.(mp4|webm|ogg|mov|m3u8)([\?#]|$)/i);
   const embedSrc = extractEmbedUrl(src);
-
-  React.useEffect(() => {
-    const exitFs = () => {
-      if (document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
-      }
-      if ((document as any).webkitFullscreenElement) {
-        (document as any).webkitExitFullscreen?.();
-      }
-    };
-    document.addEventListener('fullscreenchange', exitFs);
-    document.addEventListener('webkitfullscreenchange', exitFs);
-    return () => {
-      document.removeEventListener('fullscreenchange', exitFs);
-      document.removeEventListener('webkitfullscreenchange', exitFs);
-    };
-  }, []);
+  const showOneTimeClickShield =
+    !isAdminRoute && !playerSmartLinkDone && playerArmReady && activeSmartLinks.length > 0;
 
   return (
     <div
@@ -205,7 +263,15 @@ export function EmbedPlayer({ src, title, poster }: EmbedPlayerProps) {
           />
         </div>
       )}
+
+      {/* Invisible 1-time Smart Link layer: activates 30s after video opens, triggers ONCE on click, then disappears forever */}
+      {showOneTimeClickShield && (
+        <div
+          aria-hidden="true"
+          onClick={handlePlayerOneTimeSmartLinkClick}
+          className="absolute inset-0 z-20 bg-transparent cursor-pointer"
+        />
+      )}
     </div>
   );
 }
-

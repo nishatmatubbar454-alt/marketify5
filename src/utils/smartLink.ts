@@ -1,0 +1,159 @@
+import type { Ad } from '../types';
+
+export interface SmartLinkState {
+  status: 'idle' | 'redirecting';
+  targetUrl: string;
+  isExternal: boolean;
+  leftAt: number;
+  cooldownUntil: number;
+  nextIdx: number;
+}
+
+export const SMARTLINK_STATE_KEY = 'mk-smartlink-nav-state';
+export const SMARTLINK_COOLDOWN_MS = 30 * 1000; // 30 seconds silent cooldown
+export const SMARTLINK_LOCAL_TTL_MS = 3 * 60 * 1000;
+export const SMARTLINK_DOUBLE_TAP_GUARD_MS = 900;
+
+const PLAYER_SL_PREFIX = 'mk-player-sl-done:';
+
+let memorySmartLinkState: SmartLinkState = {
+  status: 'idle',
+  targetUrl: '',
+  isExternal: false,
+  leftAt: 0,
+  cooldownUntil: 0,
+  nextIdx: 0
+};
+
+export function isLikelyJsUrl(url: string): boolean {
+  const lower = url.toLowerCase().split('?')[0];
+  return (
+    lower.endsWith('.js') ||
+    lower.endsWith('.mjs') ||
+    lower.includes('tag.min.js') ||
+    lower.includes('invoke.js') ||
+    lower.includes('brijmohan.org')
+  );
+}
+
+export function isImageUrl(url: string): boolean {
+  const lower = url.toLowerCase().split('?')[0].split('#')[0];
+  return /\.(png|jpe?g|gif|webp|svg|avif)$/.test(lower);
+}
+
+export function extractSmartLinkUrl(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('<')) return undefined;
+  if (/^(https?:)?\/\/[^\s<>"']+$/i.test(trimmed)) {
+    const normalized = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+    if (!isLikelyJsUrl(normalized) && !isImageUrl(normalized)) {
+      return normalized;
+    }
+  }
+  return undefined;
+}
+
+export function extractActiveSmartLinks(ads: Ad[]): string[] {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  ads.forEach((ad) => {
+    if (ad.status !== 'on' || !ad.script?.trim()) return;
+    if (ad.type !== 'social_bar') return;
+    const url = extractSmartLinkUrl(ad.script);
+    if (url && !seen.has(url)) {
+      seen.add(url);
+      urls.push(url);
+    }
+  });
+  return urls;
+}
+
+function parseSmartLinkState(raw: string | null): SmartLinkState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<SmartLinkState>;
+    return {
+      status: parsed.status === 'redirecting' ? 'redirecting' : 'idle',
+      targetUrl: typeof parsed.targetUrl === 'string' ? parsed.targetUrl : '',
+      isExternal: Boolean(parsed.isExternal),
+      leftAt: typeof parsed.leftAt === 'number' ? parsed.leftAt : 0,
+      cooldownUntil: typeof parsed.cooldownUntil === 'number' ? parsed.cooldownUntil : 0,
+      nextIdx: typeof parsed.nextIdx === 'number' ? parsed.nextIdx : 0
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function readSmartLinkState(): { state: SmartLinkState; fromLocalFallback: boolean } {
+  try {
+    const sess = parseSmartLinkState(sessionStorage.getItem(SMARTLINK_STATE_KEY));
+    if (sess) {
+      memorySmartLinkState = sess;
+      return { state: sess, fromLocalFallback: false };
+    }
+    const loc = parseSmartLinkState(localStorage.getItem(SMARTLINK_STATE_KEY));
+    if (loc) {
+      memorySmartLinkState = loc;
+      return { state: loc, fromLocalFallback: true };
+    }
+  } catch {}
+  return { state: memorySmartLinkState, fromLocalFallback: false };
+}
+
+export function writeSmartLinkState(next: SmartLinkState) {
+  memorySmartLinkState = next;
+  try {
+    const serialized = JSON.stringify(next);
+    sessionStorage.setItem(SMARTLINK_STATE_KEY, serialized);
+    localStorage.setItem(SMARTLINK_STATE_KEY, serialized);
+  } catch {}
+}
+
+export function triggerSmartLinkRedirect(
+  links: string[],
+  targetUrl: string = '',
+  isExternal: boolean = false
+): boolean {
+  if (!links.length) return false;
+  const now = Date.now();
+  const { state } = readSmartLinkState();
+  const idx = Math.abs(state.nextIdx) % links.length;
+  const smartUrl = links[idx];
+  if (!smartUrl) return false;
+
+  writeSmartLinkState({
+    status: 'redirecting',
+    targetUrl,
+    isExternal,
+    leftAt: now,
+    cooldownUntil: now + SMARTLINK_COOLDOWN_MS,
+    nextIdx: (idx + 1) % links.length
+  });
+
+  try {
+    window.location.assign(smartUrl);
+  } catch {
+    window.location.href = smartUrl;
+  }
+  return true;
+}
+
+export function isPlayerSmartLinkDone(playerKey: string): boolean {
+  if (!playerKey) return true;
+  const storageKey = `${PLAYER_SL_PREFIX}${playerKey}`;
+  try {
+    if (localStorage.getItem(storageKey) === '1') return true;
+    if (sessionStorage.getItem(storageKey) === '1') return true;
+  } catch {}
+  return false;
+}
+
+export function markPlayerSmartLinkDone(playerKey: string) {
+  if (!playerKey) return;
+  const storageKey = `${PLAYER_SL_PREFIX}${playerKey}`;
+  try {
+    localStorage.setItem(storageKey, '1');
+    sessionStorage.setItem(storageKey, '1');
+  } catch {}
+}
