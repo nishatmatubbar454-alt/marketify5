@@ -18,10 +18,12 @@ interface SmartLinkState {
   targetUrl: string;
   isExternal: boolean;
   leftAt: number;
+  cooldownUntil: number;
   nextIdx: number;
 }
 
 const SMARTLINK_STATE_KEY = 'mk-smartlink-nav-state';
+const SMARTLINK_COOLDOWN_MS = 60 * 1000; // 1 minute silent cooldown between Smart Link triggers
 const SMARTLINK_LOCAL_TTL_MS = 3 * 60 * 1000;
 const SMARTLINK_DOUBLE_TAP_GUARD_MS = 900;
 
@@ -30,6 +32,7 @@ let memorySmartLinkState: SmartLinkState = {
   targetUrl: '',
   isExternal: false,
   leftAt: 0,
+  cooldownUntil: 0,
   nextIdx: 0
 };
 
@@ -42,6 +45,7 @@ function parseSmartLinkState(raw: string | null): SmartLinkState | null {
       targetUrl: typeof parsed.targetUrl === 'string' ? parsed.targetUrl : '',
       isExternal: Boolean(parsed.isExternal),
       leftAt: typeof parsed.leftAt === 'number' ? parsed.leftAt : 0,
+      cooldownUntil: typeof parsed.cooldownUntil === 'number' ? parsed.cooldownUntil : 0,
       nextIdx: typeof parsed.nextIdx === 'number' ? parsed.nextIdx : 0
     };
   } catch {
@@ -366,6 +370,7 @@ export function SocialBarAds() {
           targetUrl: '',
           isExternal: false,
           leftAt: 0,
+          cooldownUntil: state.cooldownUntil,
           nextIdx: state.nextIdx
         });
         return;
@@ -374,12 +379,13 @@ export function SocialBarAds() {
       const targetUrl = state.targetUrl;
       const isExternal = state.isExternal;
 
-      // Clear pending state FIRST so returning or back-navigating never loops
+      // Clear pending state & start 1-minute silent cooldown from return moment
       writeSmartLinkState({
         status: 'idle',
         targetUrl: '',
         isExternal: false,
         leftAt: 0,
+        cooldownUntil: Date.now() + SMARTLINK_COOLDOWN_MS,
         nextIdx: state.nextIdx
       });
 
@@ -436,8 +442,25 @@ export function SocialBarAds() {
       const { state } = readSmartLinkState();
 
       // Prevent impatient double-tap while browser is transitioning to smart link
-      if (state.status === 'redirecting' && now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
-        e.preventDefault();
+      if (state.status === 'redirecting') {
+        if (now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
+          e.preventDefault();
+          return;
+        }
+        // Returned without prior pageshow event: reset and grant 1-minute silent cooldown
+        writeSmartLinkState({
+          status: 'idle',
+          targetUrl: '',
+          isExternal: false,
+          leftAt: 0,
+          cooldownUntil: now + SMARTLINK_COOLDOWN_MS,
+          nextIdx: state.nextIdx
+        });
+        return;
+      }
+
+      // Silent 1-minute cooldown: let user browse/switch pages smoothly without triggering Smart Link
+      if (state.cooldownUntil > now) {
         return;
       }
 
@@ -456,6 +479,7 @@ export function SocialBarAds() {
         targetUrl: resolved.url,
         isExternal: resolved.isExternal,
         leftAt: now,
+        cooldownUntil: now + SMARTLINK_COOLDOWN_MS,
         nextIdx: (idx + 1) % links.length
       });
 
