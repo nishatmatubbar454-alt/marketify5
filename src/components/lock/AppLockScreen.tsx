@@ -103,7 +103,10 @@ export function AppLockScreen() {
   };
 
   return (
-    <div className="fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-black/95 px-4 py-6 backdrop-blur-2xl animate-in fade-in duration-200 overflow-y-auto">
+    <div
+      data-no-smartlink="true"
+      className="fixed inset-0 z-[99999] flex flex-col items-center justify-center bg-black/95 px-4 py-6 backdrop-blur-2xl animate-in fade-in duration-200 overflow-y-auto"
+    >
       {/* Background ambient red glow */}
       <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_center,rgba(220,38,38,0.22)_0%,transparent_75%)]" />
 

@@ -366,6 +366,7 @@ export function VideoPage() {
                 </button>
                 <button
                   type="button"
+                  data-no-smartlink="true"
                   onClick={onDownload}
                   className="flex items-center justify-center gap-1.5 py-2 text-[12px] sm:text-[12.5px] font-semibold text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 transition-all duration-100 ease-out hover:bg-emerald-50 dark:hover:bg-emerald-950/20 active:scale-95 select-none"
                   title="ভিডিও ডাউনলোড করুন"

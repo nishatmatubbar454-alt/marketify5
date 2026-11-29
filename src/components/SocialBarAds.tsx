@@ -10,7 +10,52 @@ interface ParsedScriptNode {
 interface ParsedAdSnippet {
   scripts: ParsedScriptNode[];
   htmlNodesMarkup: string;
-  directLinkUrl?: string;
+  smartLinkUrl?: string;
+}
+
+interface SmartLinkState {
+  status: 'idle' | 'redirecting' | 'returned';
+  leftAt: number;
+  allowUntil: number;
+  nextIdx: number;
+}
+
+const SMARTLINK_STATE_KEY = 'mk-smartlink-state';
+const SMARTLINK_ALLOW_WINDOW_MS = 35000;
+const SMARTLINK_DOUBLE_TAP_GUARD_MS = 1000;
+
+let memorySmartLinkState: SmartLinkState = {
+  status: 'idle',
+  leftAt: 0,
+  allowUntil: 0,
+  nextIdx: 0
+};
+
+function readSmartLinkState(): SmartLinkState {
+  try {
+    const raw = localStorage.getItem(SMARTLINK_STATE_KEY) || sessionStorage.getItem(SMARTLINK_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SmartLinkState>;
+      const state: SmartLinkState = {
+        status: parsed.status === 'redirecting' || parsed.status === 'returned' ? parsed.status : 'idle',
+        leftAt: typeof parsed.leftAt === 'number' ? parsed.leftAt : 0,
+        allowUntil: typeof parsed.allowUntil === 'number' ? parsed.allowUntil : 0,
+        nextIdx: typeof parsed.nextIdx === 'number' ? parsed.nextIdx : 0
+      };
+      memorySmartLinkState = state;
+      return state;
+    }
+  } catch {}
+  return memorySmartLinkState;
+}
+
+function writeSmartLinkState(next: SmartLinkState) {
+  memorySmartLinkState = next;
+  try {
+    const serialized = JSON.stringify(next);
+    localStorage.setItem(SMARTLINK_STATE_KEY, serialized);
+    sessionStorage.setItem(SMARTLINK_STATE_KEY, serialized);
+  } catch {}
 }
 
 function hashString(input: string): string {
@@ -30,6 +75,11 @@ function isLikelyJsUrl(url: string): boolean {
     lower.includes('invoke.js') ||
     lower.includes('brijmohan.org')
   );
+}
+
+function isImageUrl(url: string): boolean {
+  const lower = url.toLowerCase().split('?')[0].split('#')[0];
+  return /\.(png|jpe?g|gif|webp|svg|avif)$/.test(lower);
 }
 
 function parseAdSnippet(raw: string): ParsedAdSnippet {
@@ -61,7 +111,7 @@ function parseAdSnippet(raw: string): ParsedAdSnippet {
     return { scripts, htmlNodesMarkup };
   }
 
-  // Case 2: Bare URL (either a JS tag URL or a Direct Link / Popunder URL)
+  // Case 2: Bare URL (either a JS tag URL or a Smart Link / Direct Link URL)
   if (/^(https?:)?\/\/[^\s<>"']+$/i.test(trimmed)) {
     const normalizedUrl = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
     if (isLikelyJsUrl(normalizedUrl)) {
@@ -70,13 +120,15 @@ function parseAdSnippet(raw: string): ParsedAdSnippet {
         htmlNodesMarkup: ''
       };
     }
-    // Non-.js bare URL (e.g., Monetag/Adsterra Direct Link like https://arwf.org/4/...)
-    // Load as script in case it's cloaked JS, AND also register clean click-trigger direct link support
-    return {
-      scripts: [{ attrs: { src: normalizedUrl, async: 'true', 'data-cfasync': 'false' } }],
-      htmlNodesMarkup: '',
-      directLinkUrl: normalizedUrl
-    };
+    if (!isImageUrl(normalizedUrl)) {
+      // Bare Smart Link / Direct Link URL (e.g. https://arwf.org/4/..., https://directyp.org/4/...)
+      return {
+        scripts: [],
+        htmlNodesMarkup: '',
+        smartLinkUrl: normalizedUrl
+      };
+    }
+    return { scripts: [], htmlNodesMarkup: '' };
   }
 
   // Case 3: Raw inline JavaScript (without <script> tags)
@@ -87,46 +139,64 @@ function parseAdSnippet(raw: string): ParsedAdSnippet {
 }
 
 export function SocialBarAds() {
-  const { socialBars } = useAds();
+  const { ads, socialBars } = useAds();
   const { pathname } = useLocation();
-  // Block SocialBarAds on Homepage ('/') and Admin Panel routes; run on all other public pages (/video/:id, /trending, /history, /favorites)
   const isHomeRoute = pathname === '/' || pathname === '/index.html';
   const isAdminRoute = pathname.startsWith('/erfan') || pathname.startsWith('/admin');
-  const isBlockedRoute = isHomeRoute || isAdminRoute;
+  // Floating/script SocialBarAds are blocked on Homepage ('/') and Admin Panel; active on all other public pages
+  const isPopupBlockedRoute = isHomeRoute || isAdminRoute;
 
   const activeSocialBars = useMemo(() => {
     return socialBars.filter((ad) => ad.status === 'on' && Boolean(ad.script?.trim()));
   }, [socialBars]);
 
+  // Extract all active Smart Link / Direct Link URLs across active social_bar/in_feed ads
+  // (Smart Links don't render any popup/overlay UI, so they work cleanly across ALL public pages including '/', and NEVER in Admin)
+  const activeSmartLinks = useMemo(() => {
+    if (isAdminRoute) return [] as string[];
+    const urls: string[] = [];
+    const seen = new Set<string>();
+    ads.forEach((ad) => {
+      if (ad.status !== 'on' || !ad.script?.trim()) return;
+      if (ad.type !== 'social_bar') return;
+      const parsed = parseAdSnippet(ad.script);
+      if (parsed.smartLinkUrl && !seen.has(parsed.smartLinkUrl)) {
+        seen.add(parsed.smartLinkUrl);
+        urls.push(parsed.smartLinkUrl);
+      }
+    });
+    return urls;
+  }, [ads, isAdminRoute]);
+
   const signature = useMemo(() => {
-    if (isBlockedRoute) return 'blocked';
+    if (isPopupBlockedRoute) return 'blocked';
     return activeSocialBars
       .map((a) => `${a.id}:${hashString(a.script || '')}`)
       .join('||');
-  }, [isBlockedRoute, activeSocialBars]);
+  }, [isPopupBlockedRoute, activeSocialBars]);
 
   const injectedNodesRef = useRef<Map<string, HTMLElement[]>>(new Map());
-  const directLinksRef = useRef<string[]>([]);
+  const smartLinksRef = useRef<string[]>([]);
+  smartLinksRef.current = activeSmartLinks;
 
+  // 1. Floating Social Bar / Script Ads (Blocked on '/' and Admin routes)
   useEffect(() => {
     const HOST_ID = 'mk-global-ad-host';
     const BLOCK_STYLE_ID = 'mk-block-socialbar-overlay';
 
-    if (!isBlockedRoute) {
+    if (!isPopupBlockedRoute) {
       document.getElementById(BLOCK_STYLE_ID)?.remove();
     }
 
-    if (isBlockedRoute || activeSocialBars.length === 0) {
-      // Remove all injected elements when on Homepage ('/'), Admin Panel, or when all ads are off
+    if (isPopupBlockedRoute || activeSocialBars.length === 0) {
       injectedNodesRef.current.forEach((nodes) => {
         nodes.forEach((el) => el.remove());
       });
       injectedNodesRef.current.clear();
-      directLinksRef.current = [];
       const host = document.getElementById(HOST_ID);
       if (host) host.remove();
 
-      if (isBlockedRoute && !document.getElementById(BLOCK_STYLE_ID)) {
+      if (isPopupBlockedRoute && !document.getElementById(BLOCK_STYLE_ID)) {
         const styleEl = document.createElement('style');
         styleEl.id = BLOCK_STYLE_ID;
         styleEl.textContent =
@@ -137,9 +207,7 @@ export function SocialBarAds() {
     }
 
     const desiredKeys = new Set<string>();
-    const activeDirectLinks: string[] = [];
 
-    // Ensure a non-React host container exists for non-script HTML ad containers (e.g., <div id="container-...">)
     let htmlHost = document.getElementById(HOST_ID);
     if (!htmlHost) {
       htmlHost = document.createElement('div');
@@ -152,11 +220,6 @@ export function SocialBarAds() {
       const parsed = parseAdSnippet(ad.script);
       const adHash = hashString(ad.script);
 
-      if (parsed.directLinkUrl) {
-        activeDirectLinks.push(parsed.directLinkUrl);
-      }
-
-      // 1. Mount any HTML container nodes BEFORE running scripts that reference them
       if (parsed.htmlNodesMarkup) {
         const htmlKey = `sb-html-${ad.id}-${adHash}`;
         desiredKeys.add(htmlKey);
@@ -170,7 +233,6 @@ export function SocialBarAds() {
         }
       }
 
-      // 2. Mount all <script> tags preserving all custom attributes (data-zone, data-cfasync, etc.)
       parsed.scripts.forEach((scriptNode, index) => {
         const uniqueKey = `sb-js-${ad.id}-${index}-${adHash}`;
         desiredKeys.add(uniqueKey);
@@ -217,58 +279,120 @@ export function SocialBarAds() {
       });
     });
 
-    // Clean up stale / edited / disabled ad nodes
     for (const [key, nodes] of injectedNodesRef.current.entries()) {
       if (!desiredKeys.has(key)) {
         nodes.forEach((el) => el.remove());
         injectedNodesRef.current.delete(key);
       }
     }
+  }, [signature, isPopupBlockedRoute, activeSocialBars]);
 
-    directLinksRef.current = activeDirectLinks;
-  }, [signature, isBlockedRoute, activeSocialBars]);
-
-  // Direct Link Popunder support for bare non-.js ad URLs (e.g. https://arwf.org/4/...)
+  // 2. Smart Link Redirect + Back-Works-Normally Engine (Active on ALL public pages, NEVER in Admin Panel)
   useEffect(() => {
-    if (isBlockedRoute || directLinksRef.current.length === 0) return;
+    if (isAdminRoute || activeSmartLinks.length === 0) return;
 
-    const COOLDOWN_MS = 45000;
-    const STORAGE_KEY = 'mk-direct-ad-last';
+    const markReturnedIfComingBack = () => {
+      const state = readSmartLinkState();
+      if (state.status === 'redirecting' && Date.now() - state.leftAt > 400) {
+        writeSmartLinkState({
+          status: 'returned',
+          leftAt: state.leftAt,
+          allowUntil: Date.now() + SMARTLINK_ALLOW_WINDOW_MS,
+          nextIdx: state.nextIdx
+        });
+      }
+    };
 
-    const handlePublicClick = (e: MouseEvent) => {
-      const links = directLinksRef.current;
+    // Detect return via fresh reload, BFCache pageshow, tab focus, or visibility change
+    markReturnedIfComingBack();
+    const onPageShow = () => markReturnedIfComingBack();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        markReturnedIfComingBack();
+      }
+    };
+    const onFocus = () => markReturnedIfComingBack();
+
+    const handleSmartLinkClickCapture = (e: MouseEvent) => {
+      const currentPath = window.location.pathname || '';
+      if (currentPath.startsWith('/erfan') || currentPath.startsWith('/admin')) return;
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+
+      const links = smartLinksRef.current;
       if (!links.length) return;
 
-      // Never hijack admin links or interactive buttons inside header/nav/player controls unless normal browse tap
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      if (target.closest('[data-no-popunder="true"]')) return;
+
+      // Never hijack form inputs, lock screen keypad, or explicitly excluded elements
+      if (target.closest('[data-no-smartlink="true"], input, textarea, select, option')) {
+        return;
+      }
+
+      // Only trigger when user clicks a button, link, or interactive card
+      const interactiveEl = target.closest('a, button, [role="button"], article');
+      if (!interactiveEl) return;
+
+      const now = Date.now();
+      const state = readSmartLinkState();
+
+      // If browser just came back without firing pageshow/visibilitychange first, unlock immediately
+      if (state.status === 'redirecting') {
+        if (now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
+          e.preventDefault();
+          return;
+        }
+        writeSmartLinkState({
+          status: 'returned',
+          leftAt: state.leftAt,
+          allowUntil: now + SMARTLINK_ALLOW_WINDOW_MS,
+          nextIdx: state.nextIdx
+        });
+        return;
+      }
+
+      // Inside grace period after pressing Back: let clicked button/link execute normally!
+      if (state.status === 'returned' && now < state.allowUntil) {
+        return;
+      }
+
+      // Ready to trigger Smart Link redirect on this click!
+      const idx = Math.abs(state.nextIdx) % links.length;
+      const smartUrl = links[idx];
+      if (!smartUrl) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') {
+        e.stopImmediatePropagation();
+      }
+
+      writeSmartLinkState({
+        status: 'redirecting',
+        leftAt: now,
+        allowUntil: 0,
+        nextIdx: (idx + 1) % links.length
+      });
 
       try {
-        const last = Number(sessionStorage.getItem(STORAGE_KEY) || '0');
-        if (Date.now() - last < COOLDOWN_MS) return;
-
-        const idx = Number(sessionStorage.getItem(`${STORAGE_KEY}-idx`) || '0') % links.length;
-        const url = links[idx];
-        sessionStorage.setItem(STORAGE_KEY, String(Date.now()));
-        sessionStorage.setItem(`${STORAGE_KEY}-idx`, String(idx + 1));
-
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.target = '_blank';
-        anchor.rel = 'noopener noreferrer';
-        anchor.style.display = 'none';
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-      } catch {}
+        window.location.assign(smartUrl);
+      } catch {
+        window.location.href = smartUrl;
+      }
     };
 
-    document.addEventListener('click', handlePublicClick, { capture: false });
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('click', handleSmartLinkClickCapture, { capture: true });
+
     return () => {
-      document.removeEventListener('click', handlePublicClick, { capture: false });
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('click', handleSmartLinkClickCapture, { capture: true });
     };
-  }, [signature, isBlockedRoute]);
+  }, [isAdminRoute, activeSmartLinks]);
 
   return null;
 }
