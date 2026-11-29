@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 
 interface PaginationProps {
   currentPage: number;
@@ -15,7 +16,21 @@ export function Pagination({
   totalItems,
   pageSize = 16
 }: PaginationProps) {
+  const { pathname, search } = useLocation();
   if (totalPages <= 1) return null;
+
+  const isUrlPagedRoute = pathname === '/' || pathname === '/trending';
+  const buildPageTarget = (p: number): string | undefined => {
+    if (!isUrlPagedRoute) return undefined;
+    const params = new URLSearchParams(search);
+    if (p <= 1) {
+      params.delete('page');
+    } else {
+      params.set('page', String(p));
+    }
+    const qs = params.toString();
+    return qs ? `${pathname}?${qs}` : pathname;
+  };
 
   // Compute 5-window range of pages matching screenshot style
   const maxButtons = 5;
@@ -47,6 +62,7 @@ export function Pagination({
         {startPage > 1 && (
           <button
             type="button"
+            data-smartlink-target={buildPageTarget(1)}
             onClick={() => handleSelect(1)}
             aria-label="First page"
             className="h-11 sm:h-12 min-w-[54px] px-3.5 rounded-[12px] sm:rounded-[14px] bg-[#cfd4dc] hover:bg-[#c2c8d2] text-[#1f2937] dark:bg-[#2c2c2c] dark:hover:bg-[#383838] dark:text-[#f3f4f6] text-[15px] sm:text-[16px] font-bold shadow-sm transition-all active:scale-95 flex items-center justify-center"
@@ -59,6 +75,7 @@ export function Pagination({
         {currentPage > 1 && (
           <button
             type="button"
+            data-smartlink-target={buildPageTarget(currentPage - 1)}
             onClick={() => handleSelect(currentPage - 1)}
             aria-label="Previous page"
             className="h-11 sm:h-12 min-w-[54px] px-3.5 rounded-[12px] sm:rounded-[14px] bg-[#cfd4dc] hover:bg-[#c2c8d2] text-[#1f2937] dark:bg-[#2c2c2c] dark:hover:bg-[#383838] dark:text-[#f3f4f6] text-[15px] sm:text-[16px] font-bold shadow-sm transition-all active:scale-95 flex items-center justify-center"
@@ -74,6 +91,7 @@ export function Pagination({
             <button
               key={p}
               type="button"
+              data-smartlink-target={!isActive ? buildPageTarget(p) : undefined}
               onClick={() => handleSelect(p)}
               aria-label={`Page ${p}`}
               aria-current={isActive ? 'page' : undefined}
@@ -92,6 +110,7 @@ export function Pagination({
         {currentPage < totalPages && (
           <button
             type="button"
+            data-smartlink-target={buildPageTarget(currentPage + 1)}
             onClick={() => handleSelect(currentPage + 1)}
             aria-label="Next page"
             className="h-11 sm:h-12 min-w-[54px] px-3.5 rounded-[12px] sm:rounded-[14px] bg-[#cfd4dc] hover:bg-[#c2c8d2] text-[#1f2937] dark:bg-[#2c2c2c] dark:hover:bg-[#383838] dark:text-[#f3f4f6] text-[15px] sm:text-[16px] font-bold shadow-sm transition-all active:scale-95 flex items-center justify-center"
@@ -104,6 +123,7 @@ export function Pagination({
         {endPage < totalPages && (
           <button
             type="button"
+            data-smartlink-target={buildPageTarget(totalPages)}
             onClick={() => handleSelect(totalPages)}
             aria-label="Last page"
             className="h-11 sm:h-12 min-w-[54px] px-3.5 rounded-[12px] sm:rounded-[14px] bg-[#cfd4dc] hover:bg-[#c2c8d2] text-[#1f2937] dark:bg-[#2c2c2c] dark:hover:bg-[#383838] dark:text-[#f3f4f6] text-[15px] sm:text-[16px] font-bold shadow-sm transition-all active:scale-95 flex items-center justify-center"

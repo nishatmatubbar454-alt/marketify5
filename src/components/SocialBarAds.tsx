@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAds } from '../hooks/useAds';
 
 interface ParsedScriptNode {
@@ -14,47 +14,63 @@ interface ParsedAdSnippet {
 }
 
 interface SmartLinkState {
-  status: 'idle' | 'redirecting' | 'returned';
+  status: 'idle' | 'redirecting';
+  targetUrl: string;
+  isExternal: boolean;
   leftAt: number;
-  allowUntil: number;
   nextIdx: number;
 }
 
-const SMARTLINK_STATE_KEY = 'mk-smartlink-state';
-const SMARTLINK_ALLOW_WINDOW_MS = 35000;
-const SMARTLINK_DOUBLE_TAP_GUARD_MS = 1000;
+const SMARTLINK_STATE_KEY = 'mk-smartlink-nav-state';
+const SMARTLINK_LOCAL_TTL_MS = 3 * 60 * 1000;
+const SMARTLINK_DOUBLE_TAP_GUARD_MS = 900;
 
 let memorySmartLinkState: SmartLinkState = {
   status: 'idle',
+  targetUrl: '',
+  isExternal: false,
   leftAt: 0,
-  allowUntil: 0,
   nextIdx: 0
 };
 
-function readSmartLinkState(): SmartLinkState {
+function parseSmartLinkState(raw: string | null): SmartLinkState | null {
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(SMARTLINK_STATE_KEY) || sessionStorage.getItem(SMARTLINK_STATE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<SmartLinkState>;
-      const state: SmartLinkState = {
-        status: parsed.status === 'redirecting' || parsed.status === 'returned' ? parsed.status : 'idle',
-        leftAt: typeof parsed.leftAt === 'number' ? parsed.leftAt : 0,
-        allowUntil: typeof parsed.allowUntil === 'number' ? parsed.allowUntil : 0,
-        nextIdx: typeof parsed.nextIdx === 'number' ? parsed.nextIdx : 0
-      };
-      memorySmartLinkState = state;
-      return state;
+    const parsed = JSON.parse(raw) as Partial<SmartLinkState>;
+    return {
+      status: parsed.status === 'redirecting' ? 'redirecting' : 'idle',
+      targetUrl: typeof parsed.targetUrl === 'string' ? parsed.targetUrl : '',
+      isExternal: Boolean(parsed.isExternal),
+      leftAt: typeof parsed.leftAt === 'number' ? parsed.leftAt : 0,
+      nextIdx: typeof parsed.nextIdx === 'number' ? parsed.nextIdx : 0
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readSmartLinkState(): { state: SmartLinkState; fromLocalFallback: boolean } {
+  try {
+    const sess = parseSmartLinkState(sessionStorage.getItem(SMARTLINK_STATE_KEY));
+    if (sess) {
+      memorySmartLinkState = sess;
+      return { state: sess, fromLocalFallback: false };
+    }
+    const loc = parseSmartLinkState(localStorage.getItem(SMARTLINK_STATE_KEY));
+    if (loc) {
+      memorySmartLinkState = loc;
+      return { state: loc, fromLocalFallback: true };
     }
   } catch {}
-  return memorySmartLinkState;
+  return { state: memorySmartLinkState, fromLocalFallback: false };
 }
 
 function writeSmartLinkState(next: SmartLinkState) {
   memorySmartLinkState = next;
   try {
     const serialized = JSON.stringify(next);
-    localStorage.setItem(SMARTLINK_STATE_KEY, serialized);
     sessionStorage.setItem(SMARTLINK_STATE_KEY, serialized);
+    localStorage.setItem(SMARTLINK_STATE_KEY, serialized);
   } catch {}
 }
 
@@ -138,9 +154,50 @@ function parseAdSnippet(raw: string): ParsedAdSnippet {
   };
 }
 
+function resolveNavigationTarget(target: HTMLElement): { url: string; isExternal: boolean } | null {
+  // 1. Custom navigation element (e.g., search suggestions, pagination, center nav logo)
+  const customEl = target.closest('[data-smartlink-target]') as HTMLElement | null;
+  if (customEl) {
+    const customUrl = (customEl.getAttribute('data-smartlink-target') || '').trim();
+    if (customUrl && !customUrl.startsWith('/erfan') && !customUrl.startsWith('/admin')) {
+      return { url: customUrl, isExternal: false };
+    }
+  }
+
+  // 2. Standard anchor / React Router Link
+  const anchor = target.closest('a[href]') as HTMLAnchorElement | null;
+  if (!anchor) return null;
+
+  const rawHref = (anchor.getAttribute('href') || '').trim();
+  if (
+    !rawHref ||
+    rawHref.startsWith('#') ||
+    rawHref.startsWith('javascript:') ||
+    rawHref.startsWith('mailto:') ||
+    rawHref.startsWith('tel:')
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(anchor.href, window.location.origin);
+    if (parsed.origin === window.location.origin) {
+      if (parsed.pathname.startsWith('/erfan') || parsed.pathname.startsWith('/admin')) {
+        return null;
+      }
+      return { url: parsed.pathname + parsed.search + parsed.hash, isExternal: false };
+    }
+    return { url: parsed.href, isExternal: true };
+  } catch {
+    return null;
+  }
+}
+
 export function SocialBarAds() {
   const { ads, socialBars } = useAds();
   const { pathname } = useLocation();
+  const navigate = useNavigate();
+
   const isHomeRoute = pathname === '/' || pathname === '/index.html';
   const isAdminRoute = pathname.startsWith('/erfan') || pathname.startsWith('/admin');
   // Floating/script SocialBarAds are blocked on Homepage ('/') and Admin Panel; active on all other public pages
@@ -150,8 +207,7 @@ export function SocialBarAds() {
     return socialBars.filter((ad) => ad.status === 'on' && Boolean(ad.script?.trim()));
   }, [socialBars]);
 
-  // Extract all active Smart Link / Direct Link URLs across active social_bar/in_feed ads
-  // (Smart Links don't render any popup/overlay UI, so they work cleanly across ALL public pages including '/', and NEVER in Admin)
+  // Active Smart Link / Direct Link URLs (work before going to EVERY public page, NEVER in Admin Panel)
   const activeSmartLinks = useMemo(() => {
     if (isAdminRoute) return [] as string[];
     const urls: string[] = [];
@@ -178,6 +234,8 @@ export function SocialBarAds() {
   const injectedNodesRef = useRef<Map<string, HTMLElement[]>>(new Map());
   const smartLinksRef = useRef<string[]>([]);
   smartLinksRef.current = activeSmartLinks;
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
 
   // 1. Floating Social Bar / Script Ads (Blocked on '/' and Admin routes)
   useEffect(() => {
@@ -287,31 +345,69 @@ export function SocialBarAds() {
     }
   }, [signature, isPopupBlockedRoute, activeSocialBars]);
 
-  // 2. Smart Link Redirect + Back-Works-Normally Engine (Active on ALL public pages, NEVER in Admin Panel)
+  // 2. Pre-Page Smart Link Redirect + Auto-Return to Intended Page on Back
   useEffect(() => {
-    if (isAdminRoute || activeSmartLinks.length === 0) return;
+    if (isAdminRoute) return;
 
-    const markReturnedIfComingBack = () => {
-      const state = readSmartLinkState();
-      if (state.status === 'redirecting' && Date.now() - state.leftAt > 400) {
+    const completePendingTargetOnReturn = (minAgeMs: number) => {
+      const currentPath = window.location.pathname || '';
+      if (currentPath.startsWith('/erfan') || currentPath.startsWith('/admin')) return;
+
+      const { state, fromLocalFallback } = readSmartLinkState();
+      if (state.status !== 'redirecting' || !state.targetUrl) return;
+
+      const elapsed = Date.now() - state.leftAt;
+      if (elapsed < minAgeMs) return;
+
+      // Ignore stale localStorage leftovers from closed sessions if opened fresh in a new tab
+      if (fromLocalFallback && elapsed > SMARTLINK_LOCAL_TTL_MS) {
         writeSmartLinkState({
-          status: 'returned',
-          leftAt: state.leftAt,
-          allowUntil: Date.now() + SMARTLINK_ALLOW_WINDOW_MS,
+          status: 'idle',
+          targetUrl: '',
+          isExternal: false,
+          leftAt: 0,
           nextIdx: state.nextIdx
         });
+        return;
+      }
+
+      const targetUrl = state.targetUrl;
+      const isExternal = state.isExternal;
+
+      // Clear pending state FIRST so returning or back-navigating never loops
+      writeSmartLinkState({
+        status: 'idle',
+        targetUrl: '',
+        isExternal: false,
+        leftAt: 0,
+        nextIdx: state.nextIdx
+      });
+
+      const currentUrl = window.location.pathname + window.location.search + window.location.hash;
+      if (!isExternal && targetUrl === currentUrl) return;
+
+      if (isExternal) {
+        try {
+          window.location.assign(targetUrl);
+        } catch {
+          window.location.href = targetUrl;
+        }
+      } else {
+        navigateRef.current(targetUrl);
       }
     };
 
-    // Detect return via fresh reload, BFCache pageshow, tab focus, or visibility change
-    markReturnedIfComingBack();
-    const onPageShow = () => markReturnedIfComingBack();
+    // Check immediately on mount (handles full page reload when pressing Back)
+    completePendingTargetOnReturn(0);
+
+    // Check on BFCache return (pageshow) and mobile WebView focus/visibility return
+    const onPageShow = () => completePendingTargetOnReturn(0);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        markReturnedIfComingBack();
+        completePendingTargetOnReturn(350);
       }
     };
-    const onFocus = () => markReturnedIfComingBack();
+    const onFocus = () => completePendingTargetOnReturn(350);
 
     const handleSmartLinkClickCapture = (e: MouseEvent) => {
       const currentPath = window.location.pathname || '';
@@ -324,39 +420,27 @@ export function SocialBarAds() {
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
-      // Never hijack form inputs, lock screen keypad, or explicitly excluded elements
       if (target.closest('[data-no-smartlink="true"], input, textarea, select, option')) {
         return;
       }
 
-      // Only trigger when user clicks a button, link, or interactive card
-      const interactiveEl = target.closest('a, button, [role="button"], article');
-      if (!interactiveEl) return;
+      const resolved = resolveNavigationTarget(target);
+      if (!resolved) return;
+
+      const currentUrl = window.location.pathname + window.location.search + window.location.hash;
+      if (!resolved.isExternal && resolved.url === currentUrl) {
+        return;
+      }
 
       const now = Date.now();
-      const state = readSmartLinkState();
+      const { state } = readSmartLinkState();
 
-      // If browser just came back without firing pageshow/visibilitychange first, unlock immediately
-      if (state.status === 'redirecting') {
-        if (now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
-          e.preventDefault();
-          return;
-        }
-        writeSmartLinkState({
-          status: 'returned',
-          leftAt: state.leftAt,
-          allowUntil: now + SMARTLINK_ALLOW_WINDOW_MS,
-          nextIdx: state.nextIdx
-        });
+      // Prevent impatient double-tap while browser is transitioning to smart link
+      if (state.status === 'redirecting' && now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
+        e.preventDefault();
         return;
       }
 
-      // Inside grace period after pressing Back: let clicked button/link execute normally!
-      if (state.status === 'returned' && now < state.allowUntil) {
-        return;
-      }
-
-      // Ready to trigger Smart Link redirect on this click!
       const idx = Math.abs(state.nextIdx) % links.length;
       const smartUrl = links[idx];
       if (!smartUrl) return;
@@ -369,8 +453,9 @@ export function SocialBarAds() {
 
       writeSmartLinkState({
         status: 'redirecting',
+        targetUrl: resolved.url,
+        isExternal: resolved.isExternal,
         leftAt: now,
-        allowUntil: 0,
         nextIdx: (idx + 1) % links.length
       });
 
@@ -392,7 +477,7 @@ export function SocialBarAds() {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('click', handleSmartLinkClickCapture, { capture: true });
     };
-  }, [isAdminRoute, activeSmartLinks]);
+  }, [isAdminRoute]);
 
   return null;
 }

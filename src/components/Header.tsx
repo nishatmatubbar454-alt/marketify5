@@ -210,6 +210,7 @@ export function Header() {
                 {liveResults.map((v: Video) => (
                   <div
                     key={v.id}
+                    data-smartlink-target={`/video/${v.id}`}
                     onClick={() => handleSelectVideo(v.id)}
                     className="flex cursor-pointer items-center gap-3 rounded-xl bg-black/5 hover:bg-black/10 border border-black/5 dark:bg-[#1a1a1a] dark:hover:bg-[#252525] dark:border-white/5 group p-2 transition-colors"
                   >
