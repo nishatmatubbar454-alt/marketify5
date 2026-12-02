@@ -7,9 +7,13 @@ import { getFavorites } from '../utils/helpers';
 import { BookmarkIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
+import { fetchVideoByIdAcrossFirebases } from '../lib/firebase';
+import type { Video } from '../types';
+
 export function FavoritesPage() {
   const { videos, loading } = useVideos();
   const [favIds, setFavIds] = React.useState<string[]>(() => getFavorites());
+  const [resolvedMap, setResolvedMap] = React.useState<Record<string, Video>>({});
 
   React.useEffect(() => {
     const update = () => setFavIds(getFavorites());
@@ -17,9 +21,52 @@ export function FavoritesPage() {
     return () => window.removeEventListener('mk-favorites-updated', update);
   }, []);
 
+  React.useEffect(() => {
+    const missing = favIds.filter((id) => !videos.some((v) => v.id === id) && !resolvedMap[id]);
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    Promise.allSettled(
+      missing.map(async (id) => {
+        const raw = await fetchVideoByIdAcrossFirebases(id);
+        if (!raw || (!raw.embedUrl && !raw.websiteUrl && !raw.targetUrl)) return null;
+        return {
+          id,
+          thumbnailUrl: (raw.thumbnailUrl as string) || '',
+          embedUrl: ((raw.embedUrl as string) || '').trim(),
+          websiteUrl: (((raw.websiteUrl as string) || (raw.targetUrl as string) || '')).trim(),
+          title: (raw.title as string) || 'Untitled video',
+          sourceName: (raw.sourceName as string) || 'Marketify',
+          duration: (raw.duration as string) || '',
+          status: (raw.status as Video['status']) || 'active',
+          views: typeof raw.views === 'number' ? raw.views : 0,
+          likes: typeof raw.likes === 'number' ? raw.likes : 0,
+          commentsCount: typeof raw.commentsCount === 'number' ? raw.commentsCount : 0,
+          createdAt: (raw.createdAt as number) || (raw.updatedAt as number) || 0,
+          updatedAt: (raw.updatedAt as number) || (raw.createdAt as number) || 0
+        } as Video;
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const additions: Record<string, Video> = {};
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value) {
+          additions[r.value.id] = r.value;
+        }
+      }
+      if (Object.keys(additions).length > 0) {
+        setResolvedMap((prev) => ({ ...prev, ...additions }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [favIds, videos, resolvedMap]);
+
   const favVideos = favIds
-    .map((id) => videos.find((v) => v.id === id))
-    .filter((v): v is NonNullable<typeof v> => v !== undefined && v.status === 'active');
+    .map((id) => videos.find((v) => v.id === id) || resolvedMap[id])
+    .filter((v): v is Video => v !== undefined && v.status === 'active');
 
   return (
     <div className="min-h-screen w-full bg-white dark:bg-ink">

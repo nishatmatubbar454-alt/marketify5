@@ -19,7 +19,7 @@ export function setImgBBKey(key: string) {
  * data URL + Blob so uploads never fail or bloat Firebase.
  */
 async function compressImageFile(file: File): Promise<{ blob: Blob; dataUrl: string }> {
-  const MAX_DIM = 720;
+  const MAX_DIM = 480;
 
   const blobToDataUrl = (b: Blob): Promise<string> =>
     new Promise((resolve, reject) => {
@@ -30,7 +30,7 @@ async function compressImageFile(file: File): Promise<{ blob: Blob; dataUrl: str
     });
 
   // Keep small animated GIFs intact so animation isn't lost
-  if (file.type === 'image/gif' && file.size <= 350 * 1024) {
+  if (file.type === 'image/gif' && file.size <= 250 * 1024) {
     const dataUrl = await blobToDataUrl(file);
     return { blob: file, dataUrl };
   }
@@ -54,10 +54,10 @@ async function compressImageFile(file: File): Promise<{ blob: Blob; dataUrl: str
     if (!ctx) return null;
     drawFn(ctx);
 
-    // Prefer compact WebP; fall back to JPEG if browser lacks WebP canvas encoding
-    let dataUrl = canvas.toDataURL('image/webp', 0.78);
+    // Compact WebP (~8-18 KB) to save user mobile MB & Firebase bandwidth; JPEG fallback
+    let dataUrl = canvas.toDataURL('image/webp', 0.72);
     if (!dataUrl.startsWith('data:image/webp')) {
-      dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+      dataUrl = canvas.toDataURL('image/jpeg', 0.72);
     }
     return dataUrl;
   };

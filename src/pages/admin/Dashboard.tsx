@@ -17,7 +17,7 @@ import {
   XIcon
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
-import { deleteVideo, saveVideo, useVideos } from '../../hooks/useVideos';
+import { deleteVideo, ensureFullCatalogLoaded, saveVideo, useVideos } from '../../hooks/useVideos';
 import { formatCount, timeAgo } from '../../utils/format';
 import { isPermanentlyLocked, getDaysUntilLock } from '../../utils/security';
 import type { Video } from '../../types';
@@ -27,6 +27,9 @@ const PAGE_SIZE = 25;
 export function Dashboard() {
   const { videos, loading, error } = useVideos();
   const location = useLocation();
+  useEffect(() => {
+    void ensureFullCatalogLoaded();
+  }, []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deletingVideo, setDeletingVideo] = useState<Video | null>(null);
   const [lockedVideo, setLockedVideo] = useState<Video | null>(null);

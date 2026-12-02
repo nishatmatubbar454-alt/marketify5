@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CheckCircle2Icon, ImageIcon, UploadIcon } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
-import { saveVideo, useVideos } from '../../hooks/useVideos';
+import { ensureFullCatalogLoaded, saveVideo, useVideos } from '../../hooks/useVideos';
 import { extractEmbedSrc } from '../../utils/embed';
 import { uploadThumbnail } from '../../utils/uploadImage';
 
@@ -12,6 +12,12 @@ export function AddVideo() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const editing = useMemo(() => videos.find((v) => v.id === id), [videos, id]);
+
+  useEffect(() => {
+    if (id && !editing) {
+      void ensureFullCatalogLoaded();
+    }
+  }, [id, editing]);
 
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [title, setTitle] = useState('');

@@ -2,11 +2,9 @@ import { useEffect, useState } from 'react';
 import {
   increment
 } from 'firebase/firestore';
-import { ref as rtdbRef, get as rtdbGet, onValue as rtdbOnValue, query as rtdbQuery, orderByKey, limitToLast } from 'firebase/database';
+import { ref as rtdbRef, onValue as rtdbOnValue, query as rtdbQuery, orderByKey, limitToLast } from 'firebase/database';
 import {
   primaryRealtimeDb,
-  secondaryRealtimeDb,
-  backupRealtimeDb,
   RTDB_ENDPOINTS,
   fetchRtdbJson,
   fetchVideoByIdAcrossFirebases,
@@ -16,7 +14,7 @@ import {
 } from '../lib/firebase';
 import type { Video, VideoStatus } from '../types';
 import { INITIAL_VIDEOS } from '../data/initialVideos';
-import { getIdbVideos, setIdbVideos } from '../utils/idbCache';
+import { purgeLegacyVideoStorage } from '../utils/idbCache';
 import { isPermanentlyLocked } from '../utils/security';
 
 const LOCAL_VIDEOS_KEY = 'mk-local-videos';
@@ -38,10 +36,11 @@ export function isValidVideo(v: any): boolean {
   return hasEmbed || hasWebsite;
 }
 
+// Active-RAM-only cache: zero heavy dumps in localStorage or IndexedDB
 let inMemoryVideosCache: Video[] | null = null;
 
-// Wipe any previous localStorage video dump to save user disk space & MB
 if (typeof window !== 'undefined') {
+  purgeLegacyVideoStorage();
   try {
     localStorage.removeItem(LOCAL_VIDEOS_KEY);
   } catch {}
@@ -57,7 +56,6 @@ function getLocalVideos(): Video[] {
 function saveLocalVideos(list: Video[]) {
   const filtered = list.filter(isValidVideo);
   inMemoryVideosCache = filtered;
-  void setIdbVideos(filtered);
 }
 
 function mapVideo(id: string, data: Record<string, unknown>): Video | null {
@@ -141,12 +139,14 @@ function areVideosEqual(a: Video[], b: Video[]): boolean {
   return true;
 }
 
-// Global in-memory singleton for instant 0ms access
+// Global in-memory singleton for instant 0ms RAM access (no disk/IDB bloat)
 let sharedVideos: Video[] = getLocalVideos();
 const videoSubscribers = new Set<(videos: Video[]) => void>();
 let isVideosInitialized = false;
-let activeFirebaseSync: Promise<boolean> | null = null;
-let fullCatalogMergedOnce = false;
+let activeLightSync: Promise<boolean> | null = null;
+let activeFullSync: Promise<boolean> | null = null;
+let fullCatalogLoaded = false;
+let serverLiteLoaded = false;
 const knownInvalidIds = new Set<string>();
 
 function notifyVideoSubscribers() {
@@ -165,9 +165,108 @@ function applyMergedVideos(incoming: Video[]): boolean {
   return false;
 }
 
+/**
+ * On-demand full catalog loader for search, deep pagination (page >= 3), or Admin Panel.
+ * Uses zero extra MB on Express (covered by /api/videos?mode=lite),
+ * and progressively pages Firebase key chunks on static hosts instead of blocking homepage visitors.
+ */
+export async function ensureFullCatalogLoaded(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  if (fullCatalogLoaded || serverLiteLoaded) return false;
+  if (activeFullSync) return activeFullSync;
+
+  activeFullSync = (async () => {
+    let updated = false;
+    try {
+      // Check keys via lightweight shallow query (~60 KB) across RTDBs
+      const shallowResponses = await Promise.allSettled(
+        RTDB_ENDPOINTS.map((ep) =>
+          fetchRtdbJson<Record<string, unknown>>(ep, '/videos.json?shallow=true', 10000)
+        )
+      );
+
+      const remoteKeySet = new Set<string>();
+      for (const r of shallowResponses) {
+        if (r.status === 'fulfilled' && r.value && typeof r.value === 'object') {
+          for (const k of Object.keys(r.value)) {
+            if (!/^\d+$/.test(k)) remoteKeySet.add(k);
+          }
+        }
+      }
+
+      const currentIdSet = new Set(sharedVideos.map((v) => v.id));
+      const missingIds = Array.from(remoteKeySet).filter(
+        (id) => !currentIdSet.has(id) && !knownInvalidIds.has(id)
+      );
+
+      if (missingIds.length > 0 && missingIds.length <= 150) {
+        const BATCH_SIZE = 15;
+        const fetchedMissing: Video[] = [];
+        for (let i = 0; i < missingIds.length; i += BATCH_SIZE) {
+          const chunk = missingIds.slice(i, i + BATCH_SIZE);
+          const results = await Promise.allSettled(
+            chunk.map(async (vidId) => {
+              const raw = await fetchVideoByIdAcrossFirebases(vidId);
+              const mapped = raw ? mapVideo(vidId, raw) : null;
+              return { vidId, mapped };
+            })
+          );
+          for (const res of results) {
+            if (res.status === 'fulfilled') {
+              if (res.value.mapped && isValidVideo(res.value.mapped)) {
+                fetchedMissing.push(res.value.mapped);
+              } else {
+                knownInvalidIds.add(res.value.vidId);
+              }
+            }
+          }
+        }
+        if (fetchedMissing.length > 0 && applyMergedVideos(fetchedMissing)) {
+          updated = true;
+        }
+        fullCatalogLoaded = true;
+      } else if (missingIds.length > 150) {
+        // Walk backwards in lexicographical key chunks (300 items per step) so UI updates live without stalling
+        const sortedRemoteKeys = Array.from(remoteKeySet).sort();
+        const CHUNK_SIZE = 300;
+        for (let end = sortedRemoteKeys.length; end > 0; end -= CHUNK_SIZE) {
+          const start = Math.max(0, end - CHUNK_SIZE);
+          const startKey = sortedRemoteKeys[start];
+          const endKey = sortedRemoteKeys[end - 1];
+          const rangeQuery = `/videos.json?orderBy=%22$key%22&startAt=${encodeURIComponent(
+            JSON.stringify(startKey)
+          )}&endAt=${encodeURIComponent(JSON.stringify(endKey))}`;
+
+          const chunkRes = await fetchRtdbJson<Record<string, unknown>>(
+            RTDB_ENDPOINTS[0],
+            rangeQuery,
+            20000
+          );
+          if (chunkRes && typeof chunkRes === 'object') {
+            const list = parseVideoMap(chunkRes);
+            if (list.length > 0 && applyMergedVideos(list)) {
+              updated = true;
+            }
+          }
+        }
+        fullCatalogLoaded = true;
+      } else {
+        fullCatalogLoaded = true;
+      }
+    } catch {} finally {
+      activeFullSync = null;
+    }
+    return updated;
+  })();
+
+  return activeFullSync;
+}
+
 function initSharedVideosListener() {
   if (isVideosInitialized || typeof window === 'undefined') return;
   isVideosInitialized = true;
+
+  purgeLegacyVideoStorage();
 
   const handleLocalSync = () => {
     const current = getLocalVideos();
@@ -178,28 +277,18 @@ function initSharedVideosListener() {
   };
 
   window.addEventListener(VIDEOS_EVENT, handleLocalSync);
-  window.addEventListener('storage', handleLocalSync);
 
-  // Instantly load cached videos from local IndexedDB (~10-20ms) and merge with INITIAL_VIDEOS
-  getIdbVideos()
-    .then((cached) => {
-      if (cached && cached.length > 0) {
-        applyMergedVideos(cached);
-      }
-    })
-    .catch(() => {});
+  // Lightweight Firebase Phase 1 (~30 KB): fetch ONLY newest 60 videos on initial load!
+  // Never downloads the full 20 MB /videos.json dump automatically.
+  const loadLightVideosFromFirebase = async (): Promise<boolean> => {
+    if (activeLightSync) return activeLightSync;
 
-  // Load & union-merge videos across ALL 3 Firebase RTDBs (maka-bfd59 + himrw-fae65 + backup-markitify)
-  const loadVideosFromFirebase = async (): Promise<boolean> => {
-    if (activeFirebaseSync) return activeFirebaseSync;
-
-    activeFirebaseSync = (async () => {
+    activeLightSync = (async () => {
       let updated = false;
       try {
-        // PHASE 1 (~400ms, ~70 KB): Fetch newest 250 videos from ALL 3 Firebases concurrently!
         const recentResponses = await Promise.allSettled(
           RTDB_ENDPOINTS.map((ep) =>
-            fetchRtdbJson<Record<string, unknown>>(ep, '/videos.json?orderBy=%22$key%22&limitToLast=250', 10000)
+            fetchRtdbJson<Record<string, unknown>>(ep, '/videos.json?orderBy=%22$key%22&limitToLast=60', 10000)
           )
         );
 
@@ -212,130 +301,18 @@ function initSharedVideosListener() {
         if (recentBatch.length > 0 && applyMergedVideos(recentBatch)) {
           updated = true;
         }
-
-        // PHASE 2 (~300ms, ~60 KB): Check ALL video IDs across ALL 3 Firebases via shallow=true
-        const shallowResponses = await Promise.allSettled(
-          RTDB_ENDPOINTS.map((ep) =>
-            fetchRtdbJson<Record<string, unknown>>(ep, '/videos.json?shallow=true', 10000)
-          )
-        );
-
-        const remoteKeySet = new Set<string>();
-        for (const r of shallowResponses) {
-          if (r.status === 'fulfilled' && r.value && typeof r.value === 'object') {
-            for (const k of Object.keys(r.value)) {
-              if (!/^\d+$/.test(k)) remoteKeySet.add(k);
-            }
-          }
-        }
-
-        const currentIdSet = new Set(sharedVideos.map((v) => v.id));
-        const missingIds = Array.from(remoteKeySet).filter(
-          (id) => !currentIdSet.has(id) && !knownInvalidIds.has(id)
-        );
-
-        if (missingIds.length > 0 && missingIds.length <= 150) {
-          // Targeted fast fetch of ONLY missing videos (avoids 20 MB re-download on mobile!)
-          const BATCH_SIZE = 15;
-          const fetchedMissing: Video[] = [];
-          for (let i = 0; i < missingIds.length; i += BATCH_SIZE) {
-            const chunk = missingIds.slice(i, i + BATCH_SIZE);
-            const results = await Promise.allSettled(
-              chunk.map(async (vidId) => {
-                const raw = await fetchVideoByIdAcrossFirebases(vidId);
-                const mapped = raw ? mapVideo(vidId, raw) : null;
-                return { vidId, mapped };
-              })
-            );
-            for (const res of results) {
-              if (res.status === 'fulfilled') {
-                if (res.value.mapped && isValidVideo(res.value.mapped)) {
-                  fetchedMissing.push(res.value.mapped);
-                } else {
-                  // Remember orphan/incomplete keys so we don't re-query them every 60s
-                  knownInvalidIds.add(res.value.vidId);
-                }
-              }
-            }
-          }
-          if (fetchedMissing.length > 0 && applyMergedVideos(fetchedMissing)) {
-            updated = true;
-          }
-        } else if (missingIds.length > 150 || (!fullCatalogMergedOnce && remoteKeySet.size > sharedVideos.length + knownInvalidIds.size)) {
-          // Brand new cache or large delta: fetch full catalog with 45s timeout (never aborts at 3.5s!)
-          fullCatalogMergedOnce = true;
-          let fullLoaded = false;
-
-          // Try primary & backup REST first, then secondary
-          for (const ep of [RTDB_ENDPOINTS[0], RTDB_ENDPOINTS[2], RTDB_ENDPOINTS[1]]) {
-            const val = await fetchRtdbJson<Record<string, unknown>>(ep, '/videos.json', 45000);
-            if (val && typeof val === 'object') {
-              const list = parseVideoMap(val);
-              if (list.length > 0) {
-                if (applyMergedVideos(list)) updated = true;
-                fullLoaded = true;
-                break;
-              }
-            }
-          }
-
-          // Top up any IDs that were only in another RTDB after full fetch
-          if (fullLoaded) {
-            const updatedSet = new Set(sharedVideos.map((v) => v.id));
-            const stillMissing = Array.from(remoteKeySet).filter(
-              (id) => !updatedSet.has(id) && !knownInvalidIds.has(id)
-            );
-            if (stillMissing.length > 0 && stillMissing.length <= 100) {
-              const extra: Video[] = [];
-              for (let i = 0; i < stillMissing.length; i += 15) {
-                const chunk = stillMissing.slice(i, i + 15);
-                const results = await Promise.allSettled(
-                  chunk.map(async (vidId) => {
-                    const raw = await fetchVideoByIdAcrossFirebases(vidId);
-                    const mapped = raw ? mapVideo(vidId, raw) : null;
-                    return { vidId, mapped };
-                  })
-                );
-                for (const res of results) {
-                  if (res.status === 'fulfilled') {
-                    if (res.value.mapped && isValidVideo(res.value.mapped)) {
-                      extra.push(res.value.mapped);
-                    } else {
-                      knownInvalidIds.add(res.value.vidId);
-                    }
-                  }
-                }
-              }
-              if (extra.length > 0 && applyMergedVideos(extra)) {
-                updated = true;
-              }
-            }
-          } else {
-            // Last-resort SDK fallback across all 3 Firebases
-            for (const rtdb of [primaryRealtimeDb, backupRealtimeDb, secondaryRealtimeDb]) {
-              try {
-                const snap = await rtdbGet(rtdbRef(rtdb, 'videos'));
-                const list = parseVideoMap(snap.val());
-                if (list.length > 0 && applyMergedVideos(list)) {
-                  updated = true;
-                  break;
-                }
-              } catch {}
-            }
-          }
-        }
       } catch {} finally {
-        activeFirebaseSync = null;
+        activeLightSync = null;
       }
       return updated;
     })();
 
-    return activeFirebaseSync;
+    return activeLightSync;
   };
 
-  // Lightweight real-time listener on newest 25 videos (~15KB) for instant admin->user updates
+  // Lightweight real-time listener on newest 15 videos (~8 KB) for instant admin->user updates
   try {
-    const recentRef = rtdbQuery(rtdbRef(primaryRealtimeDb, 'videos'), orderByKey(), limitToLast(25));
+    const recentRef = rtdbQuery(rtdbRef(primaryRealtimeDb, 'videos'), orderByKey(), limitToLast(15));
     rtdbOnValue(recentRef, (snap) => {
       const val = snap.val();
       if (val && typeof val === 'object') {
@@ -347,11 +324,19 @@ function initSharedVideosListener() {
     });
   } catch {}
 
+  // Ultra-compact lite catalog endpoint (~170 KB gzipped for ALL 2,296 videos without base64 bloat)
   const fetchServerApiVideos = () => {
-    fetch('/api/videos', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
+    fetch('/api/videos?mode=lite', { cache: 'default' })
+      .then((res) => {
+        if (!res.ok) return null;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        return res.json();
+      })
       .then((data) => {
         if (data && data.success && Array.isArray(data.videos) && data.videos.length > 0) {
+          serverLiteLoaded = true;
+          fullCatalogLoaded = true;
           const serverVideos: Video[] = data.videos
             .map((v: any) => mapVideo(v.id, v))
             .filter((v: Video | null): v is Video => v !== null && isValidVideo(v));
@@ -361,14 +346,14 @@ function initSharedVideosListener() {
       .catch(() => {});
   };
 
-  // 1. Run Firebase sync IMMEDIATELY in parallel with Express API (never wait for /api/videos!)
-  loadVideosFromFirebase();
+  // 1. Run lightweight Firebase (~30 KB) & Server Lite API in parallel
+  loadLightVideosFromFirebase();
   fetchServerApiVideos();
 
-  // 2. Gentle background refresh every 60s & on tab focus
+  // 2. Gentle background refresh every 60s & on tab focus (only lightweight recent items / ETag 304)
   const poll = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      loadVideosFromFirebase();
+      loadLightVideosFromFirebase();
       fetchServerApiVideos();
     }
   };
@@ -421,15 +406,26 @@ export async function saveVideo(
   const initialLikes = payload.likes ?? (existing?.likes || 0);
   const initialViews = payload.views ?? (existing?.views || 0);
 
+  let resolvedThumb =
+    payload.thumbnailUrl !== undefined ? payload.thumbnailUrl : (existing?.thumbnailUrl || '');
+  if (resolvedThumb.startsWith('/api/videos/') && resolvedThumb.endsWith('/thumb')) {
+    try {
+      const orig = await fetchVideoByIdAcrossFirebases(targetId);
+      if (orig && typeof orig.thumbnailUrl === 'string' && orig.thumbnailUrl.trim()) {
+        resolvedThumb = orig.thumbnailUrl.trim();
+      }
+    } catch {}
+  }
+
   const videoData: Video = {
     id: targetId,
-    thumbnailUrl: payload.thumbnailUrl || '',
-    embedUrl: (payload.embedUrl || '').trim(),
-    websiteUrl: (payload.websiteUrl || '').trim(),
-    title: payload.title || 'Untitled video',
-    sourceName: payload.sourceName || 'Marketify',
-    duration: payload.duration || '',
-    status: (payload.status || 'active') as VideoStatus,
+    thumbnailUrl: resolvedThumb,
+    embedUrl: (payload.embedUrl !== undefined ? payload.embedUrl : (existing?.embedUrl || '')).trim(),
+    websiteUrl: (payload.websiteUrl !== undefined ? payload.websiteUrl : (existing?.websiteUrl || '')).trim(),
+    title: payload.title !== undefined ? payload.title : (existing?.title || 'Untitled video'),
+    sourceName: payload.sourceName !== undefined ? payload.sourceName : (existing?.sourceName || 'Marketify'),
+    duration: payload.duration !== undefined ? payload.duration : (existing?.duration || ''),
+    status: ((payload.status !== undefined ? payload.status : existing?.status) || 'active') as VideoStatus,
     views: initialViews,
     likes: initialLikes,
     commentsCount: payload.commentsCount ?? (existing?.commentsCount || 0),

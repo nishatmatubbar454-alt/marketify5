@@ -4,7 +4,7 @@ import { Header } from '../components/Header';
 import { BannerAd } from '../components/BannerAd';
 import { VideoCard } from '../components/VideoCard';
 import { Pagination } from '../components/Pagination';
-import { useVideos } from '../hooks/useVideos';
+import { ensureFullCatalogLoaded, useVideos } from '../hooks/useVideos';
 import { getHistory } from '../utils/helpers';
 import { FlameIcon } from 'lucide-react';
 
@@ -16,6 +16,12 @@ export function TrendingPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const pageParam = parseInt(searchParams.get('page') || '1', 10);
   const currentPage = isNaN(pageParam) || pageParam < 1 ? 1 : pageParam;
+
+  useEffect(() => {
+    if (currentPage >= 3) {
+      void ensureFullCatalogLoaded();
+    }
+  }, [currentPage]);
 
   // Track watched videos history so watched videos move away automatically
   const [history, setHistory] = useState<string[]>(() => getHistory());

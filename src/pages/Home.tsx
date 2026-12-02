@@ -5,7 +5,7 @@ import { Header } from '../components/Header';
 import { BannerAd } from '../components/BannerAd';
 import { VideoCard } from '../components/VideoCard';
 import { Pagination } from '../components/Pagination';
-import { useVideos } from '../hooks/useVideos';
+import { ensureFullCatalogLoaded, useVideos } from '../hooks/useVideos';
 import { getHistory } from '../utils/helpers';
 
 const PAGE_SIZE = 16;
@@ -16,6 +16,12 @@ export function Home() {
   const q = (searchParams.get('q') || '').toLowerCase();
   const pageParam = parseInt(searchParams.get('page') || '1', 10);
   const currentPage = isNaN(pageParam) || pageParam < 1 ? 1 : pageParam;
+
+  useEffect(() => {
+    if (currentPage >= 3 || q.trim().length > 0) {
+      void ensureFullCatalogLoaded();
+    }
+  }, [currentPage, q]);
 
   const [history, setHistory] = useState<string[]>(() => getHistory());
   const historySet = useMemo(() => new Set(history), [history]);

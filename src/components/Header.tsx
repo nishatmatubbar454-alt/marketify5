@@ -21,7 +21,7 @@ import {
   PlusSquare
 } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
-import { useVideos } from '../hooks/useVideos';
+import { ensureFullCatalogLoaded, useVideos } from '../hooks/useVideos';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { LockHeaderButton } from './lock/LockHeaderButton';
 import { formatViews, timeAgo } from '../utils/format';
@@ -135,6 +135,7 @@ export function Header() {
             onClick={() => {
               setSearchOpen(true);
               setTerm(searchParams.get('q') || '');
+              void ensureFullCatalogLoaded();
             }}
             aria-label="Search videos"
             className="grid h-10 w-10 place-items-center rounded-full text-[#0f0f0f] dark:text-white transition-all duration-100 ease-out hover:bg-black/5 dark:hover:bg-white/10 active:scale-90"

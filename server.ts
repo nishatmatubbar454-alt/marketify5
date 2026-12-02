@@ -545,8 +545,9 @@ async function startServer() {
   // --- Public Read APIs ---
   app.get('/api/videos', (req, res) => {
     const videos = readVideos();
+    const isLite = req.query.mode === 'lite' || req.query.lite === '1';
     const lastModified = videos.length > 0 ? (videos[0].updatedAt || videos[0].createdAt || 0) : 0;
-    const etag = `W/"vid-${videos.length}-${lastModified}"`;
+    const etag = `W/"vid-${isLite ? 'lite-' : ''}${videos.length}-${lastModified}"`;
 
     if (req.headers['if-none-match'] === etag) {
       return res.status(304).end();
@@ -554,7 +555,45 @@ async function startServer() {
 
     res.setHeader('ETag', etag);
     res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=180');
+
+    if (isLite) {
+      const liteVideos = videos.map((v: any) => {
+        const thumb = typeof v.thumbnailUrl === 'string' ? v.thumbnailUrl : '';
+        if (thumb.startsWith('data:image/') && thumb.length > 512) {
+          return {
+            ...v,
+            thumbnailUrl: `/api/videos/${encodeURIComponent(v.id)}/thumb`
+          };
+        }
+        return v;
+      });
+      return res.json({ success: true, mode: 'lite', videos: liteVideos });
+    }
+
     res.json({ success: true, videos });
+  });
+
+  app.get('/api/videos/:id/thumb', (req, res) => {
+    const { id } = req.params;
+    const videos = readVideos();
+    const found = videos.find((v: any) => v.id === id);
+    if (!found || !found.thumbnailUrl) {
+      return res.status(404).end();
+    }
+    const thumb = String(found.thumbnailUrl).trim();
+    const dataMatch = thumb.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/i);
+    if (dataMatch) {
+      const mimeType = dataMatch[1];
+      const imgBuffer = Buffer.from(dataMatch[2], 'base64');
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+      return res.send(imgBuffer);
+    }
+    if (/^https?:\/\//i.test(thumb)) {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.redirect(302, thumb);
+    }
+    return res.status(404).end();
   });
 
   app.get('/api/videos/:id', (req, res) => {
@@ -764,19 +803,24 @@ async function startServer() {
     if (hasWebsite && !isSafeUrl(payload.websiteUrl)) {
       return res.status(400).json({ success: false, error: 'Invalid or unsafe website URL scheme.' });
     }
-    if (payload.thumbnailUrl && !isSafeThumbnailUrl(payload.thumbnailUrl)) {
-      return res.status(400).json({ success: false, error: 'Invalid or unsafe thumbnail URL scheme.' });
-    }
-
     const videos = readVideos();
     const now = Date.now();
     const rawId = typeof payload.id === 'string' && !payload.id.includes('/') && !payload.id.includes('..') ? payload.id.trim() : '';
     const id = rawId || `vid_${now}_${Math.random().toString(36).substring(2, 7)}`;
     const existingIdx = videos.findIndex((v: any) => v.id === id);
+    const incomingThumb = typeof payload.thumbnailUrl === 'string' ? payload.thumbnailUrl : '';
+    const resolvedThumb =
+      incomingThumb.startsWith('/api/videos/') && incomingThumb.endsWith('/thumb') && existingIdx >= 0
+        ? (videos[existingIdx].thumbnailUrl || '')
+        : incomingThumb;
+
+    if (resolvedThumb && !isSafeThumbnailUrl(resolvedThumb)) {
+      return res.status(400).json({ success: false, error: 'Invalid or unsafe thumbnail URL scheme.' });
+    }
 
     const videoObj = {
       id,
-      thumbnailUrl: payload.thumbnailUrl || '',
+      thumbnailUrl: resolvedThumb,
       embedUrl: payload.embedUrl || '',
       websiteUrl: payload.websiteUrl || '',
       title: payload.title || 'Untitled video',

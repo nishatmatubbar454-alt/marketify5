@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
@@ -10,7 +10,7 @@ import {
   Trash2Icon
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
-import { restoreVideo, useVideos } from '../../hooks/useVideos';
+import { ensureFullCatalogLoaded, restoreVideo, useVideos } from '../../hooks/useVideos';
 import { formatCount, timeAgo } from '../../utils/format';
 import { getDaysLeftInTrash } from '../../utils/security';
 import type { Video } from '../../types';
@@ -19,6 +19,9 @@ const PAGE_SIZE = 25;
 
 export function RecycleBin() {
   const { videos, loading } = useVideos();
+  useEffect(() => {
+    void ensureFullCatalogLoaded();
+  }, []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [search, setSearch] = useState('');
