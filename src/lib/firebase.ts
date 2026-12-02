@@ -208,12 +208,33 @@ export async function loadBalancedFetch(path: string, options: RequestInit = {})
   return fetch(url1, options);
 }
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (value === undefined) return null as unknown as T;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  // Preserve Firestore FieldValue sentinels (e.g. increment()) or class instances
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return value;
+  }
+  const clean: Record<string, any> = {};
+  for (const [k, v] of Object.entries(value as Record<string, any>)) {
+    if (v !== undefined) {
+      clean[k] = stripUndefinedDeep(v);
+    }
+  }
+  return clean as T;
+}
+
 /**
  * Multi RTDB Write: writes simultaneously via direct REST PUT + SDK to Primary, Secondary, and Dedicated Backup RTDB
  */
 export async function dualRtdbSet(path: string, value: any): Promise<void> {
   const cleanPath = path.replace(/^\/+/, '');
-  const jsonBody = JSON.stringify(value === undefined ? null : value);
+  const sanitizedValue = stripUndefinedDeep(value);
+  const jsonBody = JSON.stringify(sanitizedValue === undefined ? null : sanitizedValue);
 
   const restWrites = RTDB_ENDPOINTS.map(async (endpoint) => {
     const controller = new AbortController();
@@ -232,9 +253,9 @@ export async function dualRtdbSet(path: string, value: any): Promise<void> {
   });
 
   const sdkWrites = [
-    rtdbSet(rtdbRef(primaryRealtimeDb, cleanPath), value),
-    rtdbSet(rtdbRef(secondaryRealtimeDb, cleanPath), value),
-    rtdbSet(rtdbRef(backupRealtimeDb, cleanPath), value)
+    rtdbSet(rtdbRef(primaryRealtimeDb, cleanPath), sanitizedValue),
+    rtdbSet(rtdbRef(secondaryRealtimeDb, cleanPath), sanitizedValue),
+    rtdbSet(rtdbRef(backupRealtimeDb, cleanPath), sanitizedValue)
   ];
 
   await Promise.allSettled([...restWrites, ...sdkWrites]);
@@ -276,10 +297,11 @@ export async function dualFirestoreSetDoc(
   data: any,
   options: any = { merge: true }
 ): Promise<void> {
+  const sanitized = stripUndefinedDeep(data);
   await Promise.allSettled([
-    setDoc(doc(primaryDb, collectionName, docId), data, options),
-    setDoc(doc(secondaryDb, collectionName, docId), data, options),
-    setDoc(doc(backupDb, collectionName, docId), data, options)
+    setDoc(doc(primaryDb, collectionName, docId), sanitized, options),
+    setDoc(doc(secondaryDb, collectionName, docId), sanitized, options),
+    setDoc(doc(backupDb, collectionName, docId), sanitized, options)
   ]);
 }
 

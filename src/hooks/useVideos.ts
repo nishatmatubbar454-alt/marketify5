@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   increment
 } from 'firebase/firestore';
-import { ref as rtdbRef, get as rtdbGet } from 'firebase/database';
+import { ref as rtdbRef, get as rtdbGet, onValue as rtdbOnValue, query as rtdbQuery, orderByKey, limitToLast } from 'firebase/database';
 import {
   primaryRealtimeDb,
   secondaryRealtimeDb,
@@ -10,11 +10,8 @@ import {
   RTDB_ENDPOINTS,
   fetchRtdbJson,
   fetchVideoByIdAcrossFirebases,
-  loadBalancedFetch,
   dualRtdbSet,
-  dualRtdbRemove,
-  dualFirestoreSetDoc,
-  dualFirestoreDeleteDoc
+  dualFirestoreSetDoc
 } from '../lib/firebase';
 import type { Video, VideoStatus } from '../types';
 import { INITIAL_VIDEOS } from '../data/initialVideos';
@@ -149,6 +146,7 @@ const videoSubscribers = new Set<(videos: Video[]) => void>();
 let isVideosInitialized = false;
 let activeFirebaseSync: Promise<boolean> | null = null;
 let fullCatalogMergedOnce = false;
+const knownInvalidIds = new Set<string>();
 
 function notifyVideoSubscribers() {
   videoSubscribers.forEach((fn) => fn(sharedVideos));
@@ -231,7 +229,9 @@ function initSharedVideosListener() {
         }
 
         const currentIdSet = new Set(sharedVideos.map((v) => v.id));
-        const missingIds = Array.from(remoteKeySet).filter((id) => !currentIdSet.has(id));
+        const missingIds = Array.from(remoteKeySet).filter(
+          (id) => !currentIdSet.has(id) && !knownInvalidIds.has(id)
+        );
 
         if (missingIds.length > 0 && missingIds.length <= 150) {
           // Targeted fast fetch of ONLY missing videos (avoids 20 MB re-download on mobile!)
@@ -242,19 +242,25 @@ function initSharedVideosListener() {
             const results = await Promise.allSettled(
               chunk.map(async (vidId) => {
                 const raw = await fetchVideoByIdAcrossFirebases(vidId);
-                return raw ? mapVideo(vidId, raw) : null;
+                const mapped = raw ? mapVideo(vidId, raw) : null;
+                return { vidId, mapped };
               })
             );
             for (const res of results) {
-              if (res.status === 'fulfilled' && res.value && isValidVideo(res.value)) {
-                fetchedMissing.push(res.value);
+              if (res.status === 'fulfilled') {
+                if (res.value.mapped && isValidVideo(res.value.mapped)) {
+                  fetchedMissing.push(res.value.mapped);
+                } else {
+                  // Remember orphan/incomplete keys so we don't re-query them every 60s
+                  knownInvalidIds.add(res.value.vidId);
+                }
               }
             }
           }
           if (fetchedMissing.length > 0 && applyMergedVideos(fetchedMissing)) {
             updated = true;
           }
-        } else if (missingIds.length > 150 || (!fullCatalogMergedOnce && remoteKeySet.size > sharedVideos.length)) {
+        } else if (missingIds.length > 150 || (!fullCatalogMergedOnce && remoteKeySet.size > sharedVideos.length + knownInvalidIds.size)) {
           // Brand new cache or large delta: fetch full catalog with 45s timeout (never aborts at 3.5s!)
           fullCatalogMergedOnce = true;
           let fullLoaded = false;
@@ -275,7 +281,9 @@ function initSharedVideosListener() {
           // Top up any IDs that were only in another RTDB after full fetch
           if (fullLoaded) {
             const updatedSet = new Set(sharedVideos.map((v) => v.id));
-            const stillMissing = Array.from(remoteKeySet).filter((id) => !updatedSet.has(id));
+            const stillMissing = Array.from(remoteKeySet).filter(
+              (id) => !updatedSet.has(id) && !knownInvalidIds.has(id)
+            );
             if (stillMissing.length > 0 && stillMissing.length <= 100) {
               const extra: Video[] = [];
               for (let i = 0; i < stillMissing.length; i += 15) {
@@ -283,12 +291,17 @@ function initSharedVideosListener() {
                 const results = await Promise.allSettled(
                   chunk.map(async (vidId) => {
                     const raw = await fetchVideoByIdAcrossFirebases(vidId);
-                    return raw ? mapVideo(vidId, raw) : null;
+                    const mapped = raw ? mapVideo(vidId, raw) : null;
+                    return { vidId, mapped };
                   })
                 );
                 for (const res of results) {
-                  if (res.status === 'fulfilled' && res.value && isValidVideo(res.value)) {
-                    extra.push(res.value);
+                  if (res.status === 'fulfilled') {
+                    if (res.value.mapped && isValidVideo(res.value.mapped)) {
+                      extra.push(res.value.mapped);
+                    } else {
+                      knownInvalidIds.add(res.value.vidId);
+                    }
                   }
                 }
               }
@@ -319,39 +332,43 @@ function initSharedVideosListener() {
     return activeFirebaseSync;
   };
 
-  // 1. Try local Express server API if available, AND always merge from Firebase too
-  fetch('/api/videos')
-    .then((res) => (res.ok ? res.json() : null))
-    .then((data) => {
-      if (data && data.success && Array.isArray(data.videos) && data.videos.length > 0) {
-        const serverVideos: Video[] = data.videos
-          .map((v: any) => mapVideo(v.id, v))
-          .filter((v: Video | null): v is Video => v !== null && isValidVideo(v));
-        applyMergedVideos(serverVideos);
+  // Lightweight real-time listener on newest 25 videos (~15KB) for instant admin->user updates
+  try {
+    const recentRef = rtdbQuery(rtdbRef(primaryRealtimeDb, 'videos'), orderByKey(), limitToLast(25));
+    rtdbOnValue(recentRef, (snap) => {
+      const val = snap.val();
+      if (val && typeof val === 'object') {
+        const list = parseVideoMap(val);
+        if (list.length > 0) {
+          applyMergedVideos(list);
+        }
       }
-    })
-    .catch(() => {})
-    .finally(() => {
-      loadVideosFromFirebase();
     });
+  } catch {}
+
+  const fetchServerApiVideos = () => {
+    fetch('/api/videos', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && data.success && Array.isArray(data.videos) && data.videos.length > 0) {
+          const serverVideos: Video[] = data.videos
+            .map((v: any) => mapVideo(v.id, v))
+            .filter((v: Video | null): v is Video => v !== null && isValidVideo(v));
+          applyMergedVideos(serverVideos);
+        }
+      })
+      .catch(() => {});
+  };
+
+  // 1. Run Firebase sync IMMEDIATELY in parallel with Express API (never wait for /api/videos!)
+  loadVideosFromFirebase();
+  fetchServerApiVideos();
 
   // 2. Gentle background refresh every 60s & on tab focus
   const poll = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-      fetch('/api/videos', { cache: 'default' })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data && data.success && Array.isArray(data.videos) && data.videos.length > 0) {
-            const serverVideos: Video[] = data.videos
-              .map((v: any) => mapVideo(v.id, v))
-              .filter((v: Video | null): v is Video => v !== null && isValidVideo(v));
-            applyMergedVideos(serverVideos);
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          loadVideosFromFirebase();
-        });
+      loadVideosFromFirebase();
+      fetchServerApiVideos();
     }
   };
 
@@ -397,7 +414,7 @@ export async function saveVideo(
   const now = Date.now();
   const targetId = id || `vid_${now}_${Math.random().toString(36).substring(2, 7)}`;
 
-  const local = getLocalVideos();
+  const local = sharedVideos.length > 0 ? sharedVideos : getLocalVideos();
   const existing = local.find((v) => v.id === targetId);
   const createdAt = payload.createdAt || existing?.createdAt || now;
   const initialLikes = payload.likes ?? (existing?.likes || 0);
@@ -420,11 +437,10 @@ export async function saveVideo(
   };
 
   // 1. Instant local update + event notification (0ms)
-  const cachedList = getLocalVideos();
-  const existingIdx = cachedList.findIndex((v) => v.id === targetId);
-  let updatedList = [...cachedList];
+  const existingIdx = local.findIndex((v) => v.id === targetId);
+  let updatedList = [...local];
   if (existingIdx >= 0) {
-    updatedList[existingIdx] = { ...cachedList[existingIdx], ...videoData };
+    updatedList[existingIdx] = { ...local[existingIdx], ...videoData };
   } else {
     updatedList = [videoData, ...updatedList];
   }
@@ -462,7 +478,7 @@ export async function saveVideo(
  * Physical data in Firebase is NEVER wiped out.
  */
 export async function trashVideo(id: string): Promise<void> {
-  const local = getLocalVideos();
+  const local = sharedVideos.length > 0 ? sharedVideos : getLocalVideos();
   const existing = local.find((v) => v.id === id);
   if (!existing) return;
 
@@ -510,15 +526,15 @@ export const deleteVideo = trashVideo;
  * Restores a video from Recycle Bin back to active status
  */
 export async function restoreVideo(id: string): Promise<void> {
-  const local = getLocalVideos();
+  const local = sharedVideos.length > 0 ? sharedVideos : getLocalVideos();
   const existing = local.find((v) => v.id === id);
   if (!existing) return;
 
   const now = Date.now();
+  const { deletedAt: _removed, ...restExisting } = existing;
   const restoredVideo: Video = {
-    ...existing,
+    ...restExisting,
     status: 'active',
-    deletedAt: undefined,
     updatedAt: now
   };
 
@@ -551,10 +567,10 @@ export async function bumpVideoCounter(
   field: 'views' | 'likes' | 'commentsCount',
   by = 1
 ): Promise<number> {
-  const local = getLocalVideos();
+  const local = sharedVideos.length > 0 ? [...sharedVideos] : [...getLocalVideos()];
   const idx = local.findIndex((v) => v.id === id);
 
-  if (idx < 0) return 0;
+  if (idx < 0 || !isValidVideo(local[idx])) return 0;
 
   const currentVal = local[idx][field] || 0;
   const nextVal = Math.max(0, currentVal + by);
@@ -568,7 +584,7 @@ export async function bumpVideoCounter(
     emitVideosUpdated();
   });
 
-  // Dual update counter in both Firebase RTDBs
+  // Dual update counter in all Firebase RTDBs (only for verified valid videos)
   try {
     dualRtdbSet(`videos/${id}/${field}`, nextVal).catch(() => {});
   } catch {}

@@ -1,5 +1,11 @@
-import { ref as rtdbRef, set as rtdbSet, onValue as rtdbOnValue } from 'firebase/database';
-import { realtimeDb } from '../lib/firebase';
+import { ref as rtdbRef, onValue as rtdbOnValue } from 'firebase/database';
+import {
+  primaryRealtimeDb,
+  secondaryRealtimeDb,
+  RTDB_ENDPOINTS,
+  fetchRtdbJson,
+  dualRtdbSet
+} from '../lib/firebase';
 import { useEffect, useState } from 'react';
 
 export const DEFAULT_DOWNLOAD_LINK = 'https://ads-network.markafi189.workers.dev/';
@@ -18,8 +24,7 @@ export async function setDownloadDirectLink(url: string): Promise<void> {
     } catch {}
   }
   try {
-    const linkRef = rtdbRef(realtimeDb, 'settings/downloadDirectLink');
-    await rtdbSet(linkRef, cleanUrl);
+    await dualRtdbSet('settings/downloadDirectLink', cleanUrl);
   } catch (err) {
     console.warn('Failed to save download link to Firebase:', err);
   }
@@ -29,19 +34,48 @@ export function useDownloadDirectLink() {
   const [downloadLink, setDownloadLink] = useState<string>(getCachedDownloadLink);
 
   useEffect(() => {
+    const applyValue = (val: unknown) => {
+      if (typeof val === 'string' && val.trim()) {
+        const clean = val.trim();
+        setDownloadLink(clean);
+        try {
+          localStorage.setItem(STORAGE_KEY, clean);
+        } catch {}
+      }
+    };
+
+    // Fast parallel REST fetch across all 3 Firebase RTDBs
+    Promise.any(
+      RTDB_ENDPOINTS.map(async (ep) => {
+        const val = await fetchRtdbJson<string>(ep, '/settings/downloadDirectLink.json', 8000);
+        if (typeof val === 'string' && val.trim()) return val.trim();
+        throw new Error('empty');
+      })
+    )
+      .then(applyValue)
+      .catch(() => {});
+
+    let unsubPrimary = () => {};
+    let unsubSecondary = () => {};
     try {
-      const linkRef = rtdbRef(realtimeDb, 'settings/downloadDirectLink');
-      const unsubscribe = rtdbOnValue(linkRef, (snapshot) => {
-        const val = snapshot.val();
-        if (typeof val === 'string' && val.trim()) {
-          setDownloadLink(val.trim());
+      unsubPrimary = rtdbOnValue(
+        rtdbRef(primaryRealtimeDb, 'settings/downloadDirectLink'),
+        (snapshot) => applyValue(snapshot.val()),
+        () => {
           try {
-            localStorage.setItem(STORAGE_KEY, val.trim());
+            unsubSecondary = rtdbOnValue(
+              rtdbRef(secondaryRealtimeDb, 'settings/downloadDirectLink'),
+              (snapshot) => applyValue(snapshot.val())
+            );
           } catch {}
         }
-      });
-      return () => unsubscribe();
+      );
     } catch {}
+
+    return () => {
+      unsubPrimary();
+      unsubSecondary();
+    };
   }, []);
 
   return { downloadLink, setLink: setDownloadDirectLink };
