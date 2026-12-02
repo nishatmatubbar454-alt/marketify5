@@ -535,6 +535,13 @@ async function startServer() {
     return /^https?:\/\//i.test(trimmed) || /<iframe/i.test(trimmed) || /^\/\//i.test(trimmed);
   }
 
+  function isSafeThumbnailUrl(url: any): boolean {
+    if (isSafeUrl(url)) return true;
+    if (typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    return /^data:image\/(png|jpe?g|webp|gif|avif);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed);
+  }
+
   // --- Public Read APIs ---
   app.get('/api/videos', (req, res) => {
     const videos = readVideos();
@@ -757,7 +764,7 @@ async function startServer() {
     if (hasWebsite && !isSafeUrl(payload.websiteUrl)) {
       return res.status(400).json({ success: false, error: 'Invalid or unsafe website URL scheme.' });
     }
-    if (payload.thumbnailUrl && !isSafeUrl(payload.thumbnailUrl)) {
+    if (payload.thumbnailUrl && !isSafeThumbnailUrl(payload.thumbnailUrl)) {
       return res.status(400).json({ success: false, error: 'Invalid or unsafe thumbnail URL scheme.' });
     }
 

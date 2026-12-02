@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { ImageIcon, UploadIcon } from 'lucide-react';
+import { useParams } from 'react-router-dom';
+import { CheckCircle2Icon, ImageIcon, UploadIcon } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { saveVideo, useVideos } from '../../hooks/useVideos';
 import { extractEmbedSrc } from '../../utils/embed';
@@ -9,7 +9,6 @@ import { uploadThumbnail } from '../../utils/uploadImage';
 export function AddVideo() {
   const { id } = useParams<{ id: string }>();
   const { videos } = useVideos();
-  const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const editing = useMemo(() => videos.find((v) => v.id === id), [videos, id]);
@@ -21,6 +20,7 @@ export function AddVideo() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
   useEffect(() => {
     if (!editing) return;
@@ -34,12 +34,13 @@ export function AddVideo() {
     const file = e.target.files?.[0];
     if (!file) return;
     setError('');
+    setSuccessMsg('');
     setUploading(true);
     try {
       const url = await uploadThumbnail(file);
       setThumbnailUrl(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed.');
+      setError(err instanceof Error ? err.message : 'ফটো আপলোড ব্যর্থ হয়েছে।');
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = '';
@@ -49,6 +50,7 @@ export function AddVideo() {
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setSuccessMsg('');
     const embedUrl = extractEmbedSrc(embedInput);
     const cleanWebsite = websiteUrl.trim();
 
@@ -74,6 +76,8 @@ export function AddVideo() {
       });
 
       setSaving(false);
+      setSuccessMsg(id ? '✓ ভিডিও সফলভাবে আপডেট হয়েছে!' : '✓ ভিডিও সফলভাবে পাবলিশ হয়েছে!');
+      window.setTimeout(() => setSuccessMsg(''), 3000);
 
       if (!id) {
         setTitle('');
@@ -115,14 +119,14 @@ export function AddVideo() {
               className="flex items-center gap-1.5 rounded-md bg-[#0f0f0f] px-3 py-1.5 text-[12px] font-medium text-white transition-opacity duration-150 ease-out dark:bg-white dark:text-[#0f0f0f] disabled:opacity-50"
             >
               <UploadIcon size={13} />
-              {uploading ? 'Uploading...' : 'Upload Image'}
+              {uploading ? 'Uploading...' : thumbnailUrl ? 'Change Image' : 'Upload Image'}
             </button>
           </div>
 
           <input
             ref={fileRef}
             type="file"
-            accept="image/jpeg,image/jpg,image/png,image/webp,image/gif"
+            accept="image/*"
             onChange={onPickFile}
             className="hidden"
           />
@@ -163,12 +167,19 @@ export function AddVideo() {
           </p>
         )}
 
+        {successMsg && (
+          <p className="flex items-center gap-1.5 text-[12px] font-semibold text-emerald-600 dark:text-emerald-400">
+            <CheckCircle2Icon size={14} />
+            {successMsg}
+          </p>
+        )}
+
         <button
           type="submit"
-          disabled={saving}
+          disabled={saving || uploading}
           className="h-9 w-full rounded-md bg-brand text-[13px] font-semibold text-[#0f0f0f] transition-opacity duration-150 ease-out disabled:opacity-70"
         >
-          {saving ? 'Saving...' : id ? 'Update Video' : 'Publish'}
+          {uploading ? 'ছবি তৈরি হচ্ছে...' : saving ? 'Saving...' : id ? 'Update Video' : 'Publish'}
         </button>
       </form>
     </AdminLayout>

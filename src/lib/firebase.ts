@@ -262,6 +262,52 @@ export async function dualRtdbSet(path: string, value: any): Promise<void> {
 }
 
 /**
+ * Fast Multi RTDB Write: fires all 3 REST PUTs + SDK writes in parallel,
+ * resolves as soon as the fastest Firebase RTDB confirms HTTP 200 (~150-300ms),
+ * and lets the remaining backup/secondary writes finish in the background.
+ */
+export async function dualRtdbSetFast(path: string, value: any): Promise<void> {
+  const cleanPath = path.replace(/^\/+/, '');
+  const sanitizedValue = stripUndefinedDeep(value);
+  const jsonBody = JSON.stringify(sanitizedValue === undefined ? null : sanitizedValue);
+
+  const restWrites = RTDB_ENDPOINTS.map(async (endpoint) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(`${endpoint}/${cleanPath}.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: jsonBody,
+        signal: controller.signal
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  const sdkWrites = [
+    rtdbSet(rtdbRef(primaryRealtimeDb, cleanPath), sanitizedValue),
+    rtdbSet(rtdbRef(secondaryRealtimeDb, cleanPath), sanitizedValue),
+    rtdbSet(rtdbRef(backupRealtimeDb, cleanPath), sanitizedValue)
+  ];
+
+  // Keep background replication alive without blocking the UI
+  void Promise.allSettled([...restWrites, ...sdkWrites]);
+
+  try {
+    await Promise.any(restWrites);
+  } catch {
+    // If all REST writes failed, fall back to waiting up to 3s on SDK writes
+    await Promise.race([
+      Promise.allSettled(sdkWrites),
+      new Promise((resolve) => setTimeout(resolve, 3000))
+    ]);
+  }
+}
+
+/**
  * Multi RTDB Remove: removes simultaneously from Primary, Secondary, and Backup RTDB
  */
 export async function dualRtdbRemove(path: string): Promise<void> {

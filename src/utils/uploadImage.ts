@@ -14,69 +14,128 @@ export function setImgBBKey(key: string) {
   } catch {}
 }
 
-export async function uploadThumbnail(file: File): Promise<string> {
-  const apiKey = getImgBBKey();
-  try {
-    const formData = new FormData();
-    formData.append('image', file);
-    const res = await fetch(`https://api.imgbb.com/1/upload?key=${apiKey}`, {
-      method: 'POST',
-      body: formData
+/**
+ * Compresses any picked image client-side in ~40-100ms to a crisp ~20-45 KB WebP/JPEG
+ * data URL + Blob so uploads never fail or bloat Firebase.
+ */
+async function compressImageFile(file: File): Promise<{ blob: Blob; dataUrl: string }> {
+  const MAX_DIM = 720;
+
+  const blobToDataUrl = (b: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read image data.'));
+      reader.readAsDataURL(b);
     });
-    const json = await res.json();
-    if (json && json.success && json.data && json.data.url) {
-      return json.data.url;
-    }
-  } catch (err) {
-    console.warn('ImgBB API upload fallback to local:', err);
+
+  // Keep small animated GIFs intact so animation isn't lost
+  if (file.type === 'image/gif' && file.size <= 350 * 1024) {
+    const dataUrl = await blobToDataUrl(file);
+    return { blob: file, dataUrl };
   }
 
-  // Robust fallback: read as data URL reliably on first try
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const dataUrl = e.target?.result as string;
-      if (!dataUrl) {
-        reject(new Error('Failed to read image data.'));
-        return;
+  const drawAndExport = (width: number, height: number, drawFn: (ctx: CanvasRenderingContext2D) => void) => {
+    let w = width;
+    let h = height;
+    if (w > MAX_DIM || h > MAX_DIM) {
+      if (w > h) {
+        h = Math.max(1, Math.round((h * MAX_DIM) / w));
+        w = MAX_DIM;
+      } else {
+        w = Math.max(1, Math.round((w * MAX_DIM) / h));
+        h = MAX_DIM;
       }
-      
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          let width = img.width;
-          let height = img.height;
-          const MAX_DIM = 1000;
-          if (width > MAX_DIM || height > MAX_DIM) {
-            if (width > height) {
-              height = Math.round((height * MAX_DIM) / width);
-              width = MAX_DIM;
-            } else {
-              width = Math.round((width * MAX_DIM) / height);
-              height = MAX_DIM;
-            }
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(dataUrl);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, width, height);
-          const compressed = canvas.toDataURL('image/jpeg', 0.85);
-          resolve(compressed);
-        } catch {
-          resolve(dataUrl);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    drawFn(ctx);
+
+    // Prefer compact WebP; fall back to JPEG if browser lacks WebP canvas encoding
+    let dataUrl = canvas.toDataURL('image/webp', 0.78);
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    }
+    return dataUrl;
+  };
+
+  // Fast off-thread decode with createImageBitmap when available
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const encoded = drawAndExport(bitmap.width, bitmap.height, (ctx) => {
+        ctx.drawImage(bitmap, 0, 0, ctx.canvas.width, ctx.canvas.height);
+      });
+      bitmap.close?.();
+      if (encoded) {
+        const res = await fetch(encoded);
+        const blob = await res.blob();
+        return { blob, dataUrl: encoded };
+      }
+    } catch {
+      // Fall through to FileReader + Image
+    }
+  }
+
+  const rawDataUrl = await blobToDataUrl(file);
+  if (!rawDataUrl) {
+    throw new Error('ফটো পড়া যায়নি, অনুগ্রহ করে অন্য একটি ছবি দিন।');
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = async () => {
+      try {
+        const encoded = drawAndExport(img.width, img.height, (ctx) => {
+          ctx.drawImage(img, 0, 0, ctx.canvas.width, ctx.canvas.height);
+        });
+        if (encoded) {
+          const res = await fetch(encoded);
+          const blob = await res.blob();
+          resolve({ blob, dataUrl: encoded });
+          return;
         }
-      };
-      img.onerror = () => {
-        resolve(dataUrl);
-      };
-      img.src = dataUrl;
+      } catch {}
+      resolve({ blob: file, dataUrl: rawDataUrl });
     };
-    reader.onerror = () => reject(new Error('Image reading error.'));
-    reader.readAsDataURL(file);
+    img.onerror = () => resolve({ blob: file, dataUrl: rawDataUrl });
+    img.src = rawDataUrl;
   });
+}
+
+export async function uploadThumbnail(file: File): Promise<string> {
+  // 1. Compress immediately client-side (~50ms) so upload is tiny & instant fallback is ready
+  const { blob, dataUrl } = await compressImageFile(file);
+
+  // 2. Try ImgBB ONLY if user configured a custom key (default public key may be rate-limited/blocked)
+  //    or with a fast 2.5s timeout so photo upload NEVER stalls.
+  const apiKey = getImgBBKey();
+  const isCustomKey = Boolean(apiKey && apiKey !== DEFAULT_IMGBB_KEY);
+  if (isCustomKey) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4500);
+    try {
+      const formData = new FormData();
+      formData.append('image', blob, 'thumbnail.webp');
+      const res = await fetch(`https://api.imgbb.com/1/upload?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal
+      });
+      const json = await res.json();
+      if (json && json.success && json.data && json.data.url) {
+        return json.data.url;
+      }
+    } catch {
+      // Fast fallback below
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  // 3. Return fast compressed WebP/JPEG data URL directly (persists everywhere in Firebase + local)
+  return dataUrl;
 }

@@ -4,7 +4,7 @@ import {
   primaryRealtimeDb,
   RTDB_ENDPOINTS,
   fetchRtdbJson,
-  dualRtdbSet,
+  dualRtdbSetFast,
   dualRtdbRemove,
   dualFirestoreSetDoc,
   dualFirestoreDeleteDoc
@@ -294,21 +294,21 @@ export async function saveAd(ad: Ad) {
 
   const adminToken = typeof window !== 'undefined' ? localStorage.getItem('mk-session-token') : null;
 
-  await Promise.allSettled([
-    dualRtdbSet(`ads/${ad.id}`, updatedAd),
-    fetch('/api/ads', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {})
-      },
-      body: JSON.stringify(updatedAd)
-    }),
-    (() => {
-      const { id, ...rest } = updatedAd;
-      return dualFirestoreSetDoc('ads', id, { ...rest, updatedAt: updatedAd.updatedAt }, { merge: true });
-    })()
-  ]);
+  fetch('/api/ads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {})
+    },
+    body: JSON.stringify(updatedAd)
+  }).catch(() => {});
+
+  (() => {
+    const { id, ...rest } = updatedAd;
+    dualFirestoreSetDoc('ads', id, { ...rest, updatedAt: updatedAd.updatedAt }, { merge: true }).catch(() => {});
+  })();
+
+  await dualRtdbSetFast(`ads/${ad.id}`, updatedAd);
 }
 
 export async function removeAd(id: string) {

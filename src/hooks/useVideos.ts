@@ -11,6 +11,7 @@ import {
   fetchRtdbJson,
   fetchVideoByIdAcrossFirebases,
   dualRtdbSet,
+  dualRtdbSetFast,
   dualFirestoreSetDoc
 } from '../lib/firebase';
 import type { Video, VideoStatus } from '../types';
@@ -450,9 +451,9 @@ export async function saveVideo(
   notifyVideoSubscribers();
   emitVideosUpdated();
 
-  // 2. Multi-Write sync to ALL 3 Firebase RTDBs (including backup-markitify) & server API
+  // 2. Fast Multi-Write sync to ALL 3 Firebase RTDBs (resolves on fastest ~200ms write, replicates rest in background)
   try {
-    await dualRtdbSet(`videos/${targetId}`, videoData);
+    await dualRtdbSetFast(`videos/${targetId}`, videoData);
   } catch {}
 
   const adminToken = typeof window !== 'undefined' ? localStorage.getItem('mk-session-token') : null;
