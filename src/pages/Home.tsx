@@ -18,10 +18,8 @@ export function Home() {
   const currentPage = isNaN(pageParam) || pageParam < 1 ? 1 : pageParam;
 
   useEffect(() => {
-    if (currentPage >= 3 || q.trim().length > 0) {
-      void ensureFullCatalogLoaded();
-    }
-  }, [currentPage, q]);
+    void ensureFullCatalogLoaded();
+  }, []);
 
   const [history, setHistory] = useState<string[]>(() => getHistory());
   const historySet = useMemo(() => new Set(history), [history]);

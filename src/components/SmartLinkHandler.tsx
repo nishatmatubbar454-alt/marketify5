@@ -1,27 +1,17 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { useAds } from '../hooks/useAds';
 import {
-  SMARTLINK_COOLDOWN_MS,
   SMARTLINK_DOUBLE_TAP_GUARD_MS,
-  SMARTLINK_LOCAL_TTL_MS,
   extractActiveSmartLinks,
   readSmartLinkState,
   triggerSmartLinkRedirect,
   writeSmartLinkState
 } from '../utils/smartLink';
 
-function resolveNavigationTarget(target: HTMLElement): { url: string; isExternal: boolean } | null {
-  const customEl = target.closest('[data-smartlink-target]') as HTMLElement | null;
-  if (customEl) {
-    const customUrl = (customEl.getAttribute('data-smartlink-target') || '').trim();
-    if (customUrl && !customUrl.startsWith('/erfan') && !customUrl.startsWith('/admin')) {
-      return { url: customUrl, isExternal: false };
-    }
-  }
-
+function isExternalAnchorClick(target: HTMLElement): boolean {
   const anchor = target.closest('a[href]') as HTMLAnchorElement | null;
-  if (!anchor) return null;
+  if (!anchor) return false;
 
   const rawHref = (anchor.getAttribute('href') || '').trim();
   if (
@@ -31,34 +21,28 @@ function resolveNavigationTarget(target: HTMLElement): { url: string; isExternal
     rawHref.startsWith('mailto:') ||
     rawHref.startsWith('tel:')
   ) {
-    return null;
+    return false;
   }
 
   try {
     const parsed = new URL(anchor.href, window.location.origin);
-    if (parsed.origin === window.location.origin) {
-      if (parsed.pathname.startsWith('/erfan') || parsed.pathname.startsWith('/admin')) {
-        return null;
-      }
-      return { url: parsed.pathname + parsed.search + parsed.hash, isExternal: false };
-    }
-    return { url: parsed.href, isExternal: true };
+    return parsed.origin !== window.location.origin;
   } catch {
-    return null;
+    return false;
   }
 }
 
 /**
- * Independent Smart Link Redirect Engine.
+ * Independent Smart Link Engine (Separate Chrome / New Tab).
  * Completely decoupled from SocialBarAds: uses ONLY `smart_link` ads (`status === 'on'`).
+ * - Always opens Smart Links in a separate new tab (or external Chrome browser on Android WebView)
+ * - NEVER replaces or loads the ad inside our website's tab
  * - Silent 30s background cooldown across public pages
- * - Automatically resumes intended navigation on browser Back
  * - Strictly disabled on Admin Panel routes (/erfan*, /admin*) and `[data-no-smartlink="true"]` areas
  */
 export function SmartLinkHandler() {
   const { smartLinks } = useAds();
   const { pathname } = useLocation();
-  const navigate = useNavigate();
 
   const isAdminRoute = pathname.startsWith('/erfan') || pathname.startsWith('/admin');
 
@@ -69,71 +53,22 @@ export function SmartLinkHandler() {
 
   const smartLinksRef = useRef<string[]>([]);
   smartLinksRef.current = activeSmartLinks;
-  const navigateRef = useRef(navigate);
-  navigateRef.current = navigate;
 
   useEffect(() => {
     if (isAdminRoute) return;
 
-    const completePendingTargetOnReturn = (minAgeMs: number) => {
-      const currentPath = window.location.pathname || '';
-      if (currentPath.startsWith('/erfan') || currentPath.startsWith('/admin')) return;
-
-      const { state, fromLocalFallback } = readSmartLinkState();
-      if (state.status !== 'redirecting') return;
-
-      const elapsed = Date.now() - state.leftAt;
-      if (elapsed < minAgeMs) return;
-
-      if (fromLocalFallback && elapsed > SMARTLINK_LOCAL_TTL_MS) {
-        writeSmartLinkState({
-          status: 'idle',
-          targetUrl: '',
-          isExternal: false,
-          leftAt: 0,
-          cooldownUntil: state.cooldownUntil,
-          nextIdx: state.nextIdx
-        });
-        return;
-      }
-
-      const targetUrl = state.targetUrl;
-      const isExternal = state.isExternal;
-
-      // Clear pending state & start 30-second silent cooldown from return moment
+    // Clear any stale same-tab redirecting state from previous versions
+    const { state: initialState } = readSmartLinkState();
+    if (initialState.status === 'redirecting') {
       writeSmartLinkState({
         status: 'idle',
         targetUrl: '',
         isExternal: false,
-        leftAt: 0,
-        cooldownUntil: Date.now() + SMARTLINK_COOLDOWN_MS,
-        nextIdx: state.nextIdx
+        leftAt: initialState.leftAt,
+        cooldownUntil: initialState.cooldownUntil,
+        nextIdx: initialState.nextIdx
       });
-
-      if (!targetUrl) return;
-      const currentUrl = window.location.pathname + window.location.search + window.location.hash;
-      if (!isExternal && targetUrl === currentUrl) return;
-
-      if (isExternal) {
-        try {
-          window.location.assign(targetUrl);
-        } catch {
-          window.location.href = targetUrl;
-        }
-      } else {
-        navigateRef.current(targetUrl);
-      }
-    };
-
-    completePendingTargetOnReturn(0);
-
-    const onPageShow = () => completePendingTargetOnReturn(0);
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        completePendingTargetOnReturn(350);
-      }
-    };
-    const onFocus = () => completePendingTargetOnReturn(350);
+    }
 
     const handleSmartLinkClickCapture = (e: MouseEvent) => {
       const currentPath = window.location.pathname || '';
@@ -146,7 +81,7 @@ export function SmartLinkHandler() {
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
-      // Never intercept clicks on floating Social Bar / external ad widgets rendered outside #root
+      // Never intercept synthetic anchors or floating Social Bar / external ad widgets rendered outside #root
       if (!target.closest('#root') || target.closest('#mk-global-ad-host')) {
         return;
       }
@@ -169,26 +104,10 @@ export function SmartLinkHandler() {
         } catch {}
       }
 
-      const resolved = resolveNavigationTarget(target);
-      const currentUrl = window.location.pathname + window.location.search + window.location.hash;
-      const hasDistinctNavTarget = Boolean(resolved && (resolved.isExternal || resolved.url !== currentUrl));
-
       const now = Date.now();
       const { state } = readSmartLinkState();
 
-      if (state.status === 'redirecting') {
-        if (now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
-          e.preventDefault();
-          return;
-        }
-        writeSmartLinkState({
-          status: 'idle',
-          targetUrl: '',
-          isExternal: false,
-          leftAt: 0,
-          cooldownUntil: now + SMARTLINK_COOLDOWN_MS,
-          nextIdx: state.nextIdx
-        });
+      if (now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
         return;
       }
 
@@ -196,28 +115,19 @@ export function SmartLinkHandler() {
         return;
       }
 
-      e.preventDefault();
-      e.stopPropagation();
-      if (typeof e.stopImmediatePropagation === 'function') {
-        e.stopImmediatePropagation();
+      // Avoid opening two external tabs at the exact same click
+      if (isExternalAnchorClick(target)) {
+        e.preventDefault();
+        e.stopPropagation();
       }
 
-      triggerSmartLinkRedirect(
-        links,
-        hasDistinctNavTarget && resolved ? resolved.url : '',
-        hasDistinctNavTarget && resolved ? resolved.isExternal : false
-      );
+      // Open Smart Link in a separate new tab / Chrome browser while keeping our website intact
+      triggerSmartLinkRedirect(links);
     };
 
-    window.addEventListener('pageshow', onPageShow);
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('focus', onFocus);
     document.addEventListener('click', handleSmartLinkClickCapture, { capture: true });
 
     return () => {
-      window.removeEventListener('pageshow', onPageShow);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('focus', onFocus);
       document.removeEventListener('click', handleSmartLinkClickCapture, { capture: true });
     };
   }, [isAdminRoute]);

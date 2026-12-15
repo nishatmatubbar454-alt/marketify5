@@ -169,91 +169,134 @@ function getBalancedEndpoints(subpath: string = '') {
 }
 
 let lastFirebaseSyncError = 0;
-const FIREBASE_RETRY_COOLDOWN = 30000;
+const FIREBASE_RETRY_COOLDOWN = 15000;
+let lastFullFirebaseSyncAt = 0;
 
-async function syncFromFirebase() {
-  if (Date.now() - lastFirebaseSyncError < FIREBASE_RETRY_COOLDOWN) {
-    return readVideos();
-  }
-
-  const localVideos = readVideos();
+function mergeServerVideoList(localVideos: any[], incomingEntries: Array<[string, any]>): { validList: any[]; validIds: Set<string>; changed: boolean } {
   const mergedMap = new Map<string, any>();
-
   for (const v of localVideos) {
     if (v && v.id && (v.embedUrl || v.websiteUrl)) {
       mergedMap.set(v.id, v);
     }
   }
 
+  const validIds = new Set<string>();
+  let changed = false;
+
+  for (const [id, val] of incomingEntries) {
+    if (!val || typeof val !== 'object' || /^\d+$/.test(id)) continue;
+    const v = val as any;
+    const hasEmbed = v.embedUrl && typeof v.embedUrl === 'string' && v.embedUrl.trim();
+    const hasWebsite = v.websiteUrl && typeof v.websiteUrl === 'string' && v.websiteUrl.trim();
+    if (!hasEmbed && !hasWebsite) continue;
+
+    validIds.add(id);
+    const candidate = { id, ...v };
+    const existing = mergedMap.get(id);
+    if (!existing) {
+      mergedMap.set(id, candidate);
+      changed = true;
+    } else {
+      const prevTime = existing.updatedAt || existing.createdAt || 0;
+      const nextTime = candidate.updatedAt || candidate.createdAt || 0;
+      if (
+        nextTime > prevTime ||
+        candidate.status !== existing.status ||
+        (candidate.views || 0) > (existing.views || 0) ||
+        (candidate.likes || 0) > (existing.likes || 0)
+      ) {
+        mergedMap.set(id, {
+          ...existing,
+          ...candidate,
+          thumbnailUrl: candidate.thumbnailUrl || existing.thumbnailUrl || '',
+          embedUrl: candidate.embedUrl || existing.embedUrl || '',
+          websiteUrl: candidate.websiteUrl || existing.websiteUrl || '',
+          views: Math.max(existing.views || 0, candidate.views || 0),
+          likes: Math.max(existing.likes || 0, candidate.likes || 0)
+        });
+        changed = true;
+      }
+    }
+  }
+
+  const validList = Array.from(mergedMap.values()).sort(
+    (a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0)
+  );
+  return { validList, validIds, changed };
+}
+
+async function syncRecentFromFirebase() {
+  const localVideos = readVideos();
+  const [url1, url2] = getBalancedEndpoints('/videos.json?orderBy=%22$key%22&limitToLast=120');
+  const url3 = `${RTDB_ENDPOINTS[2]}/videos.json?orderBy=%22$key%22&limitToLast=120`;
+
+  for (const url of [url1, url2, url3]) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
+      const res = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timeoutId));
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (!data || typeof data !== 'object') continue;
+
+      const { validList, changed } = mergeServerVideoList(localVideos, Object.entries(data));
+      if (changed) {
+        writeVideos(validList);
+      }
+      return validList;
+    } catch {}
+  }
+  return localVideos;
+}
+
+async function syncFromFirebase(forceFull = false) {
+  if (!forceFull && Date.now() - lastFirebaseSyncError < FIREBASE_RETRY_COOLDOWN) {
+    return readVideos();
+  }
+
+  const localVideos = readVideos();
+  const needFull = forceFull || localVideos.length < 100 || Date.now() - lastFullFirebaseSyncAt > 5 * 60 * 1000;
+  if (!needFull) {
+    return syncRecentFromFirebase();
+  }
+
+  let currentList = localVideos;
   let anyRemoteSuccess = false;
   const endpointVideoIds = new Map<string, Set<string>>();
 
-  await Promise.allSettled(
-    RTDB_ENDPOINTS.map(async (base) => {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 25000);
-        const res = await fetch(`${base}/videos.json`, {
-          signal: controller.signal
-        }).finally(() => clearTimeout(timeoutId));
+  for (const base of RTDB_ENDPOINTS) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 45000);
+      const res = await fetch(`${base}/videos.json`, {
+        signal: controller.signal
+      }).finally(() => clearTimeout(timeoutId));
 
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!data || typeof data !== 'object') return;
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (!data || typeof data !== 'object') continue;
 
-        anyRemoteSuccess = true;
-        const validIds = new Set<string>();
-
-        for (const [id, val] of Object.entries(data)) {
-          if (!val || typeof val !== 'object' || /^\d+$/.test(id)) continue;
-          const v = val as any;
-          const hasEmbed = v.embedUrl && typeof v.embedUrl === 'string' && v.embedUrl.trim();
-          const hasWebsite = v.websiteUrl && typeof v.websiteUrl === 'string' && v.websiteUrl.trim();
-          if (!hasEmbed && !hasWebsite) {
-            // Never delete from other Firebases! Simply skip partial/orphan fragments.
-            continue;
-          }
-          validIds.add(id);
-          const candidate = { id, ...v };
-          const existing = mergedMap.get(id);
-          if (!existing) {
-            mergedMap.set(id, candidate);
-          } else {
-            const prevTime = existing.updatedAt || existing.createdAt || 0;
-            const nextTime = candidate.updatedAt || candidate.createdAt || 0;
-            if (nextTime >= prevTime) {
-              mergedMap.set(id, {
-                ...existing,
-                ...candidate,
-                thumbnailUrl: candidate.thumbnailUrl || existing.thumbnailUrl || '',
-                embedUrl: candidate.embedUrl || existing.embedUrl || '',
-                websiteUrl: candidate.websiteUrl || existing.websiteUrl || '',
-                views: Math.max(existing.views || 0, candidate.views || 0),
-                likes: Math.max(existing.likes || 0, candidate.likes || 0)
-              });
-            }
-          }
-        }
-        endpointVideoIds.set(base, validIds);
-      } catch {
-        // Ignore single-endpoint error and keep other merged records
-      }
-    })
-  );
+      anyRemoteSuccess = true;
+      const { validList, validIds } = mergeServerVideoList(currentList, Object.entries(data));
+      currentList = validList;
+      endpointVideoIds.set(base, validIds);
+      if (!forceFull) break;
+    } catch {
+      // Fail over to next RTDB endpoint
+    }
+  }
 
   if (!anyRemoteSuccess) {
     lastFirebaseSyncError = Date.now();
     return localVideos;
   }
 
-  const validList = Array.from(mergedMap.values()).sort(
-    (a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0)
-  );
-  writeVideos(validList);
+  lastFullFirebaseSyncAt = Date.now();
+  writeVideos(currentList);
 
-  // Background auto-heal: replicate any missing/corrupted videos to out-of-sync RTDBs & backup-markitify
+  // Background auto-heal during full sync: replicate any missing videos across RTDBs
   for (const [base, validIds] of endpointVideoIds.entries()) {
-    const missing = validList.filter((v) => !validIds.has(v.id)).slice(0, 50);
+    const missing = currentList.filter((v) => !validIds.has(v.id)).slice(0, 50);
     for (const m of missing) {
       fetch(`${base}/videos/${encodeURIComponent(m.id)}.json`, {
         method: 'PUT',
@@ -263,7 +306,7 @@ async function syncFromFirebase() {
     }
   }
 
-  return validList;
+  return currentList;
 }
 
 async function syncToFirebase(videoId: string, videoObj: any) {
@@ -394,13 +437,13 @@ async function deleteAdFromFirebase(adId: string) {
   );
 }
 
-// Periodic background sync every 60s
+// Initial fast sync + periodic incremental sync every 25s (full merge every 5m)
 syncFromFirebase();
 syncAdsFromFirebase();
 setInterval(() => {
   syncFromFirebase().catch(() => {});
   syncAdsFromFirebase().catch(() => {});
-}, 60000);
+}, 25000);
 
 async function startServer() {
   const app = express();
@@ -546,15 +589,22 @@ async function startServer() {
   app.get('/api/videos', (req, res) => {
     const videos = readVideos();
     const isLite = req.query.mode === 'lite' || req.query.lite === '1';
-    const lastModified = videos.length > 0 ? (videos[0].updatedAt || videos[0].createdAt || 0) : 0;
-    const etag = `W/"vid-${isLite ? 'lite-' : ''}${videos.length}-${lastModified}"`;
+    let maxUpdated = 0;
+    let activeCount = 0;
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      const t = v.updatedAt || v.createdAt || 0;
+      if (t > maxUpdated) maxUpdated = t;
+      if ((v.status || 'active') === 'active') activeCount++;
+    }
+    const etag = `W/"vid-${isLite ? 'lite-' : ''}${videos.length}-${activeCount}-${maxUpdated}"`;
 
     if (req.headers['if-none-match'] === etag) {
       return res.status(304).end();
     }
 
     res.setHeader('ETag', etag);
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=180');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
 
     if (isLite) {
       const liteVideos = videos.map((v: any) => {
@@ -958,7 +1008,7 @@ async function startServer() {
   app.post('/api/admin/dual-sync', requireAdminAuth, async (_req, res) => {
     try {
       // First union-merge across all 3 Firebases + local so zero videos are ever lost
-      const videos = await syncFromFirebase();
+      const videos = await syncFromFirebase(true);
       const ads = readAds();
 
       // Ensure both Firebase instances receive the complete video & ads state

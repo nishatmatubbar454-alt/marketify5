@@ -110,10 +110,65 @@ export function writeSmartLinkState(next: SmartLinkState) {
   } catch {}
 }
 
+function isAndroidWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (!/Android/i.test(ua)) return false;
+  return /; wv\)|\bWebView\b|FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|\bwv\b/i.test(ua);
+}
+
+function buildAndroidChromeIntentUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const scheme = parsed.protocol.replace(':', '');
+    const target = parsed.host + parsed.pathname + parsed.search + parsed.hash;
+    return `intent://${target}#Intent;scheme=${scheme};package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(parsed.href)};end`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Opens a Smart Link in a brand-new separate browser tab (or launches Google Chrome
+ * externally when running inside an Android APK WebView / in-app browser).
+ * NEVER navigates or replaces the current website tab.
+ */
+export function openSmartLinkInNewTab(smartUrl: string): boolean {
+  if (!smartUrl || typeof document === 'undefined') return false;
+
+  let targetHref = smartUrl;
+  if (isAndroidWebView()) {
+    const intentUrl = buildAndroidChromeIntentUrl(smartUrl);
+    if (intentUrl) {
+      targetHref = intentUrl;
+    }
+  }
+
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = targetHref;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer external';
+    anchor.setAttribute('data-no-smartlink', 'true');
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    window.setTimeout(() => {
+      try {
+        anchor.remove();
+      } catch {}
+    }, 150);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function triggerSmartLinkRedirect(
   links: string[],
-  targetUrl: string = '',
-  isExternal: boolean = false
+  _targetUrl: string = '',
+  _isExternal: boolean = false
 ): boolean {
   if (!links.length) return false;
   const now = Date.now();
@@ -123,20 +178,15 @@ export function triggerSmartLinkRedirect(
   if (!smartUrl) return false;
 
   writeSmartLinkState({
-    status: 'redirecting',
-    targetUrl,
-    isExternal,
+    status: 'idle',
+    targetUrl: '',
+    isExternal: false,
     leftAt: now,
     cooldownUntil: now + SMARTLINK_COOLDOWN_MS,
     nextIdx: (idx + 1) % links.length
   });
 
-  try {
-    window.location.assign(smartUrl);
-  } catch {
-    window.location.href = smartUrl;
-  }
-  return true;
+  return openSmartLinkInNewTab(smartUrl);
 }
 
 export function isPlayerSmartLinkDone(playerKey: string): boolean {

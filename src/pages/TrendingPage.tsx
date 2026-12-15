@@ -18,10 +18,8 @@ export function TrendingPage() {
   const currentPage = isNaN(pageParam) || pageParam < 1 ? 1 : pageParam;
 
   useEffect(() => {
-    if (currentPage >= 3) {
-      void ensureFullCatalogLoaded();
-    }
-  }, [currentPage]);
+    void ensureFullCatalogLoaded();
+  }, []);
 
   // Track watched videos history so watched videos move away automatically
   const [history, setHistory] = useState<string[]>(() => getHistory());
