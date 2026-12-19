@@ -10,21 +10,19 @@ import { Link } from 'react-router-dom';
 import { fetchVideoByIdAcrossFirebases } from '../lib/firebase';
 import type { Video } from '../types';
 
-const MAX_HISTORY_VIDEOS = 5;
-
 export function HistoryPage() {
   const { videos, loading } = useVideos();
-  const [historyIds, setHistoryIds] = React.useState<string[]>(() => getHistory().slice(0, MAX_HISTORY_VIDEOS));
+  const [historyIds, setHistoryIds] = React.useState<string[]>(() => getHistory());
   const [resolvedMap, setResolvedMap] = React.useState<Record<string, Video>>({});
 
   React.useEffect(() => {
-    const update = () => setHistoryIds(getHistory().slice(0, MAX_HISTORY_VIDEOS));
+    const update = () => setHistoryIds(getHistory());
     window.addEventListener('mk-history-updated', update);
     return () => window.removeEventListener('mk-history-updated', update);
   }, []);
 
   React.useEffect(() => {
-    const missing = historyIds.slice(0, MAX_HISTORY_VIDEOS).filter(
+    const missing = historyIds.filter(
       (id) => !videos.some((v) => v.id === id) && !resolvedMap[id]
     );
     if (missing.length === 0) return;
@@ -69,10 +67,8 @@ export function HistoryPage() {
   }, [historyIds, videos, resolvedMap]);
 
   const historyVideos = historyIds
-    .slice(0, MAX_HISTORY_VIDEOS)
     .map((id) => videos.find((v) => v.id === id) || resolvedMap[id])
-    .filter((v): v is Video => v !== undefined && v.status === 'active')
-    .slice(0, MAX_HISTORY_VIDEOS);
+    .filter((v): v is Video => v !== undefined && v.status === 'active');
 
   return (
     <div className="min-h-screen w-full bg-white dark:bg-ink">

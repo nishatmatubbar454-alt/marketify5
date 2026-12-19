@@ -54,16 +54,10 @@ function getStoredLocalArray(key: string): string[] {
   return [];
 }
 
-const MAX_HISTORY_ITEMS = 5;
+const MAX_HISTORY_ITEMS = 100;
 
-const rawStoredHistory = getStoredLocalArray(LOCAL_HISTORY_KEY);
 let inMemoryFavorites: string[] = getStoredLocalArray(LOCAL_FAVORITES_KEY);
-let inMemoryHistory: string[] = rawStoredHistory.slice(0, MAX_HISTORY_ITEMS);
-if (typeof localStorage !== 'undefined' && rawStoredHistory.length > MAX_HISTORY_ITEMS) {
-  try {
-    localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(inMemoryHistory));
-  } catch {}
-}
+let inMemoryHistory: string[] = getStoredLocalArray(LOCAL_HISTORY_KEY);
 let isUserSyncInitialized = false;
 
 export function initUserOnlineSync() {
@@ -112,11 +106,6 @@ export function initUserOnlineSync() {
           try {
             localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(mergedHist));
           } catch {}
-          if (remoteHist.length > MAX_HISTORY_ITEMS) {
-            try {
-              rtdbSet(rtdbRef(userRealtimeDb, `users/${sid}/history`), mergedHist).catch(() => {});
-            } catch {}
-          }
           window.dispatchEvent(new CustomEvent('mk-history-updated'));
         }
       }
@@ -170,18 +159,19 @@ export function getHistory(): string[] {
     initUserOnlineSync();
   }
   if (inMemoryHistory.length === 0) {
-    inMemoryHistory = getStoredLocalArray(LOCAL_HISTORY_KEY).slice(0, MAX_HISTORY_ITEMS);
+    inMemoryHistory = getStoredLocalArray(LOCAL_HISTORY_KEY);
   }
-  return inMemoryHistory.slice(0, MAX_HISTORY_ITEMS);
+  return inMemoryHistory;
 }
 
 export function addHistory(id: string) {
   if (!id) return;
   if (!isUserSyncInitialized) initUserOnlineSync();
 
-  // Strictly keep ONLY the 5 most recent watched videos; older entries are automatically deleted
+  // Prepend current watched video and keep up to 100 entries
   inMemoryHistory = [id, ...inMemoryHistory.filter((item) => item !== id)].slice(0, MAX_HISTORY_ITEMS);
 
+  // Save immediately to persistent backup so history never resets to 0
   try {
     localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(inMemoryHistory));
   } catch {}
@@ -190,7 +180,7 @@ export function addHistory(id: string) {
     window.dispatchEvent(new CustomEvent('mk-history-updated', { detail: { id } }));
   }
 
-  // Sync pruned 5-item history to online Firebase database (overwrites older entries)
+  // Sync to online Firebase database
   try {
     const sid = getUserSessionId();
     const histRef = rtdbRef(userRealtimeDb, `users/${sid}/history`);
