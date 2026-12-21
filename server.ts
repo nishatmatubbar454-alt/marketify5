@@ -437,7 +437,8 @@ async function deleteAdFromFirebase(adId: string) {
   );
 }
 
-// Initial fast sync + periodic incremental sync every 25s (full merge every 5m)
+// Initial instant recent sync + full merge + periodic incremental sync every 25s (full merge every 5m)
+syncRecentFromFirebase().catch(() => {});
 syncFromFirebase();
 syncAdsFromFirebase();
 setInterval(() => {

@@ -50,7 +50,7 @@ function getLocalVideos(): Video[] {
   if (inMemoryVideosCache && inMemoryVideosCache.length > 0) {
     return inMemoryVideosCache.filter(isValidVideo);
   }
-  return INITIAL_VIDEOS;
+  return [];
 }
 
 function saveLocalVideos(list: Video[]) {
@@ -312,22 +312,73 @@ function initSharedVideosListener() {
 
   window.addEventListener(VIDEOS_EVENT, handleLocalSync);
 
-  // Fast Phase 1: fetch newest 120 keys from balanced RTDB with failover (~75-100 active videos immediately)
-  const loadLightVideosFromFirebase = async (): Promise<boolean> => {
+  // Fast Phase 1: immediately load newest 25 keys (reusing HTML preload on boot!) for instant fresh top feed,
+  // then top up to newest 120 keys in background if full lite API isn't loaded yet.
+  const loadLightVideosFromFirebase = async (isBoot = false): Promise<boolean> => {
     if (activeLightSync) return activeLightSync;
 
     activeLightSync = (async () => {
       let updated = false;
+      let gotAnyFresh = false;
       try {
-        const val = await fetchRtdbWithFailover('/videos.json?orderBy=%22$key%22&limitToLast=120', 12000);
-        if (val) {
-          const recentBatch = parseVideoMap(val);
-          if (recentBatch.length > 0 && applyMergedVideos(recentBatch)) {
-            updated = true;
+        // Race primary preloaded endpoint first for zero-wait newest videos on first paint
+        const fastPath = '/videos.json?orderBy=%22$key%22&limitToLast=25';
+        const fastTop = await Promise.any(
+          [RTDB_ENDPOINTS[0], RTDB_ENDPOINTS[1]].map(async (ep) => {
+            if (isBoot && ep === RTDB_ENDPOINTS[0]) {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 9000);
+              try {
+                const res = await fetch(`${ep}${fastPath}`, {
+                  cache: 'default',
+                  mode: 'cors',
+                  credentials: 'omit',
+                  signal: controller.signal
+                });
+                if (!res.ok) throw new Error('bad status');
+                const val = (await res.json()) as Record<string, unknown>;
+                if (!val || typeof val !== 'object') throw new Error('empty');
+                return val;
+              } finally {
+                clearTimeout(timer);
+              }
+            }
+            const val = await fetchRtdbJson<Record<string, unknown>>(ep, fastPath, 9000);
+            if (!val || typeof val !== 'object') throw new Error('empty');
+            return val;
+          })
+        ).catch(() => null);
+
+        if (fastTop) {
+          const topBatch = parseVideoMap(fastTop);
+          if (topBatch.length > 0) {
+            gotAnyFresh = true;
+            if (applyMergedVideos(topBatch)) {
+              updated = true;
+            }
+          }
+        }
+
+        // Only expand to 120 keys if Express lite API hasn't already supplied the full catalog
+        if (!serverLiteLoaded) {
+          const val = await fetchRtdbWithFailover('/videos.json?orderBy=%22$key%22&limitToLast=120', 12000);
+          if (val) {
+            const recentBatch = parseVideoMap(val);
+            if (recentBatch.length > 0) {
+              gotAnyFresh = true;
+              if (applyMergedVideos(recentBatch)) {
+                updated = true;
+              }
+            }
           }
         }
       } catch {} finally {
         activeLightSync = null;
+      }
+
+      // Only fall back to bundled static videos if ALL online sources returned nothing at all
+      if (!gotAnyFresh && sharedVideos.length === 0 && !serverLiteLoaded) {
+        applyMergedVideos(INITIAL_VIDEOS);
       }
       return updated;
     })();
@@ -382,8 +433,8 @@ function initSharedVideosListener() {
     }
   };
 
-  // 1. Run fast Firebase initial load + Server Lite API check in parallel
-  loadLightVideosFromFirebase();
+  // 1. Run fast Firebase initial load (reusing HTML preload) + Server Lite API check in parallel
+  loadLightVideosFromFirebase(true);
   fetchServerApiVideos();
 
   // 2. Gentle background refresh every 45s & on tab focus
@@ -403,6 +454,11 @@ function initSharedVideosListener() {
       poll();
     }
   });
+}
+
+// Start fetching the newest videos immediately at module load (before React mounts!)
+if (typeof window !== 'undefined') {
+  initSharedVideosListener();
 }
 
 export function useVideos() {

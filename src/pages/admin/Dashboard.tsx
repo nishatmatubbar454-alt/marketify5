@@ -17,6 +17,7 @@ import {
   XIcon
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { EmbedPlayer } from '../../components/EmbedPlayer';
 import { deleteVideo, ensureFullCatalogLoaded, saveVideo, useVideos } from '../../hooks/useVideos';
 import { formatCount, timeAgo } from '../../utils/format';
 import { isPermanentlyLocked, getDaysUntilLock } from '../../utils/security';
@@ -33,7 +34,20 @@ export function Dashboard() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deletingVideo, setDeletingVideo] = useState<Video | null>(null);
   const [lockedVideo, setLockedVideo] = useState<Video | null>(null);
+  const [previewVideo, setPreviewVideo] = useState<Video | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Close inline preview with Escape key
+  useEffect(() => {
+    if (!previewVideo) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPreviewVideo(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewVideo]);
 
   // Search and Filter states for high performance
   const [search, setSearch] = useState('');
@@ -154,6 +168,123 @@ export function Dashboard() {
         <div className="fixed top-4 right-4 z-50 flex items-center gap-2 rounded-xl bg-[#0f0f0f] px-4 py-3 text-[13px] font-medium text-white shadow-xl ring-1 ring-white/10 dark:bg-white dark:text-[#0f0f0f]">
           <CheckCircle2Icon size={16} className="text-emerald-400 dark:text-emerald-600" />
           <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Compact Inline Admin Video Preview Modal (stays inside Admin Panel) */}
+      {previewVideo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-xs"
+          onClick={() => setPreviewVideo(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="preview-dialog-title"
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-black/10 dark:bg-panel dark:ring-white/10"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-black/10 px-3.5 py-2.5 dark:border-white/10">
+              <div className="min-w-0 flex-1">
+                <h2
+                  id="preview-dialog-title"
+                  className="truncate text-[13.5px] font-bold text-[#0f0f0f] dark:text-white"
+                >
+                  {previewVideo.title}
+                </h2>
+                <p className="truncate text-[11px] text-[#606060] dark:text-white/50">
+                  {timeAgo(previewVideo.createdAt)} • {formatCount(previewVideo.views)} views •{' '}
+                  {previewVideo.status === 'active' ? 'Active' : 'Disabled'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewVideo(null)}
+                aria-label="Close preview"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-black/5 text-[#0f0f0f] hover:bg-black/10 active:scale-95 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+              >
+                <XIcon size={16} />
+              </button>
+            </div>
+
+            <div className="bg-black">
+              {previewVideo.embedUrl ? (
+                <EmbedPlayer
+                  src={previewVideo.embedUrl}
+                  title={previewVideo.title}
+                  poster={previewVideo.thumbnailUrl}
+                  videoId={previewVideo.id}
+                />
+              ) : (
+                <div className="relative flex aspect-video w-full flex-col items-center justify-center gap-2 bg-neutral-950 p-4 text-center text-white">
+                  {previewVideo.thumbnailUrl && (
+                    <img
+                      src={previewVideo.thumbnailUrl}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover opacity-30"
+                    />
+                  )}
+                  <p className="relative z-10 text-xs text-white/80">
+                    এটি একটি ওয়েবসাইট লিংক পোস্ট
+                  </p>
+                  {previewVideo.websiteUrl && (
+                    <a
+                      href={
+                        previewVideo.websiteUrl.startsWith('http')
+                          ? previewVideo.websiteUrl
+                          : `https://${previewVideo.websiteUrl}`
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="relative z-10 inline-flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-[#0f0f0f]"
+                    >
+                      <ExternalLinkIcon size={13} />
+                      <span>লিংক ওপেন করুন</span>
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+              <div className="flex items-center gap-1.5">
+                <Link
+                  to={`/erfan/edit/${previewVideo.id}`}
+                  onClick={() => setPreviewVideo(null)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-black/5 px-2.5 py-1.5 text-[12px] font-semibold text-[#0f0f0f] hover:bg-black/10 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                >
+                  <PencilIcon size={13} />
+                  <span>এডিট</span>
+                </Link>
+                <button
+                  type="button"
+                  disabled={busyId === previewVideo.id}
+                  onClick={async () => {
+                    const nextStatus = previewVideo.status === 'active' ? 'disabled' : 'active';
+                    await onToggleStatus(previewVideo.id, previewVideo.status);
+                    setPreviewVideo((prev) =>
+                      prev && prev.id === previewVideo.id ? { ...prev, status: nextStatus } : prev
+                    );
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 text-[12px] font-semibold disabled:opacity-50 transition-colors ${
+                    previewVideo.status === 'active'
+                      ? 'bg-black/5 text-[#0f0f0f] hover:bg-black/10 dark:bg-white/10 dark:text-white'
+                      : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 font-bold'
+                  }`}
+                >
+                  {previewVideo.status === 'active' ? 'Disable' : 'Enable'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewVideo(null)}
+                className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-red-700 active:scale-95"
+              >
+                <XIcon size={13} />
+                <span>বন্ধ করুন</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -464,25 +595,15 @@ export function Dashboard() {
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              {!video.embedUrl && video.websiteUrl ? (
-                <a
-                  href={video.websiteUrl.startsWith('http') ? video.websiteUrl : `https://${video.websiteUrl}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Visit external link"
-                  className="grid h-8 w-8 place-items-center rounded-md text-[#606060] hover:bg-black/5 dark:text-white/60 dark:hover:bg-white/10"
-                >
-                  <ExternalLinkIcon size={15} />
-                </a>
-              ) : (
-                <Link
-                  to={`/video/${video.id}`}
-                  aria-label="Preview video"
-                  className="grid h-8 w-8 place-items-center rounded-md text-[#606060] hover:bg-black/5 dark:text-white/60 dark:hover:bg-white/10"
-                >
-                  <ExternalLinkIcon size={15} />
-                </Link>
-              )}
+              <button
+                type="button"
+                onClick={() => setPreviewVideo(video)}
+                title="অ্যাডমিন প্যানেলেই প্রিভিউ দেখুন"
+                aria-label="Preview video"
+                className="grid h-8 w-8 place-items-center rounded-md text-[#606060] hover:bg-black/5 dark:text-white/60 dark:hover:bg-white/10 active:scale-95"
+              >
+                <ExternalLinkIcon size={15} />
+              </button>
               <Link
                 to={`/erfan/edit/${video.id}`}
                 aria-label="Edit video"
