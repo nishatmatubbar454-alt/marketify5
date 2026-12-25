@@ -1474,6 +1474,19 @@ async function startServer() {
       const incomingAccessKey = typeof body.accessKeyId === 'string' ? body.accessKeyId.trim() : '';
       const incomingSecretKey = typeof body.secretAccessKey === 'string' ? body.secretAccessKey.trim() : '';
 
+      if (incomingAccessKey && !/^[a-f0-9]{32}$/i.test(incomingAccessKey)) {
+        return res.status(400).json({
+          success: false,
+          error: `Access Key ID সঠিক নয় (${incomingAccessKey.length} অক্ষর)। Cloudflare R2 Access Key ID ৩২ অক্ষরের হয়—পুরোটা কপি করে দিন।`
+        });
+      }
+      if (incomingSecretKey && !/^[a-f0-9]{64}$/i.test(incomingSecretKey)) {
+        return res.status(400).json({
+          success: false,
+          error: `Secret Access Key সঠিক নয় (${incomingSecretKey.length} অক্ষর)। Cloudflare R2 Secret Access Key ৬৪ অক্ষরের হয়—পুরোটা কপি করে দিন।`
+        });
+      }
+
       const updated: StoredR2Config = {
         endpoint: nextEndpoint,
         bucket: nextBucket,

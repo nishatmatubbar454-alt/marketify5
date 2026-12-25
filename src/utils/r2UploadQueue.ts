@@ -183,7 +183,7 @@ async function processJob(jobId: string) {
 
       xhr.onerror = () => {
         activeXhrs.delete(jobId);
-        reject(new Error('নেটওয়ার্ক সমস্যার কারণে R2 আপলোড সম্পন্ন হয়নি।'));
+        reject(new Error('R2 আপলোড ব্যর্থ হয়েছে। ইন্টারনেট সংযোগ অথবা Settings এ গিয়ে "সংযোগ টেস্ট করুন" চেক করুন।'));
       };
 
       xhr.onabort = () => {
