@@ -7,6 +7,7 @@ import { useAds } from '../hooks/useAds';
 import {
   extractActiveSmartLinks,
   isPlayerSmartLinkDone,
+  isSmartLinkAllowedNow,
   markPlayerSmartLinkDone,
   triggerSmartLinkRedirect
 } from '../utils/smartLink';
@@ -161,14 +162,15 @@ export function EmbedPlayer({ src, title, poster, videoId }: EmbedPlayerProps) {
     e.preventDefault();
     e.stopPropagation();
 
+    if (activeSmartLinks.length === 0 || isAdminRoute) return;
+    if (!isSmartLinkAllowedNow(Date.now())) return;
+
     markPlayerSmartLinkDone(playerKey);
     setPlayerSmartLinkDone(true);
     setPlayerArmReady(false);
 
-    if (activeSmartLinks.length > 0 && !isAdminRoute) {
-      const returnTarget = window.location.pathname + window.location.search + window.location.hash;
-      triggerSmartLinkRedirect(activeSmartLinks, returnTarget, false);
-    }
+    const returnTarget = window.location.pathname + window.location.search + window.location.hash;
+    triggerSmartLinkRedirect(activeSmartLinks, returnTarget, false);
   };
 
   // If app is locked: completely unmount iframe and video so NO background playback/audio occurs

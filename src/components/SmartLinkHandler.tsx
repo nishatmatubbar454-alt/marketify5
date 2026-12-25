@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAds } from '../hooks/useAds';
 import {
-  SMARTLINK_DOUBLE_TAP_GUARD_MS,
   extractActiveSmartLinks,
+  isSmartLinkAllowedNow,
   readSmartLinkState,
+  recordSmartLinkReturn,
   triggerSmartLinkRedirect,
   writeSmartLinkState
 } from '../utils/smartLink';
@@ -66,9 +67,20 @@ export function SmartLinkHandler() {
         isExternal: false,
         leftAt: initialState.leftAt,
         cooldownUntil: initialState.cooldownUntil,
-        nextIdx: initialState.nextIdx
+        nextIdx: initialState.nextIdx,
+        pendingReturnCooldown: initialState.pendingReturnCooldown
       });
     }
+
+    const handleUserReturn = () => {
+      if (document.visibilityState === 'visible') {
+        recordSmartLinkReturn(Date.now());
+      }
+    };
+
+    const handleWindowFocus = () => {
+      recordSmartLinkReturn(Date.now());
+    };
 
     const handleSmartLinkClickCapture = (e: MouseEvent) => {
       const currentPath = window.location.pathname || '';
@@ -104,14 +116,8 @@ export function SmartLinkHandler() {
         } catch {}
       }
 
-      const now = Date.now();
-      const { state } = readSmartLinkState();
-
-      if (now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
-        return;
-      }
-
-      if (state.cooldownUntil > now) {
+      // Silently ignore clicks during the first 30s after entering the site or during 30s post-return cooldown
+      if (!isSmartLinkAllowedNow(Date.now())) {
         return;
       }
 
@@ -126,9 +132,13 @@ export function SmartLinkHandler() {
     };
 
     document.addEventListener('click', handleSmartLinkClickCapture, { capture: true });
+    document.addEventListener('visibilitychange', handleUserReturn);
+    window.addEventListener('focus', handleWindowFocus);
 
     return () => {
       document.removeEventListener('click', handleSmartLinkClickCapture, { capture: true });
+      document.removeEventListener('visibilitychange', handleUserReturn);
+      window.removeEventListener('focus', handleWindowFocus);
     };
   }, [isAdminRoute]);
 

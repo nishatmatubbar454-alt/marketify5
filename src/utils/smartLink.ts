@@ -7,14 +7,17 @@ export interface SmartLinkState {
   leftAt: number;
   cooldownUntil: number;
   nextIdx: number;
+  pendingReturnCooldown?: boolean;
 }
 
 export const SMARTLINK_STATE_KEY = 'mk-smartlink-nav-state';
-export const SMARTLINK_COOLDOWN_MS = 30 * 1000; // 30 seconds silent cooldown
+export const SMARTLINK_INITIAL_DELAY_MS = 30 * 1000; // 30s silent grace on site entry
+export const SMARTLINK_COOLDOWN_MS = 30 * 1000; // 30s silent cooldown after leaving/returning
 export const SMARTLINK_LOCAL_TTL_MS = 3 * 60 * 1000;
 export const SMARTLINK_DOUBLE_TAP_GUARD_MS = 900;
 
 const PLAYER_SL_PREFIX = 'mk-player-sl-done:';
+const SITE_ENTERED_AT = Date.now();
 
 let memorySmartLinkState: SmartLinkState = {
   status: 'idle',
@@ -22,7 +25,8 @@ let memorySmartLinkState: SmartLinkState = {
   isExternal: false,
   leftAt: 0,
   cooldownUntil: 0,
-  nextIdx: 0
+  nextIdx: 0,
+  pendingReturnCooldown: false
 };
 
 export function isLikelyJsUrl(url: string): boolean {
@@ -78,7 +82,8 @@ function parseSmartLinkState(raw: string | null): SmartLinkState | null {
       isExternal: Boolean(parsed.isExternal),
       leftAt: typeof parsed.leftAt === 'number' ? parsed.leftAt : 0,
       cooldownUntil: typeof parsed.cooldownUntil === 'number' ? parsed.cooldownUntil : 0,
-      nextIdx: typeof parsed.nextIdx === 'number' ? parsed.nextIdx : 0
+      nextIdx: typeof parsed.nextIdx === 'number' ? parsed.nextIdx : 0,
+      pendingReturnCooldown: Boolean(parsed.pendingReturnCooldown)
     };
   } catch {
     return null;
@@ -165,6 +170,39 @@ export function openSmartLinkInNewTab(smartUrl: string): boolean {
   }
 }
 
+export function isWithinInitialGracePeriod(now = Date.now()): boolean {
+  return now - SITE_ENTERED_AT < SMARTLINK_INITIAL_DELAY_MS;
+}
+
+export function isSmartLinkAllowedNow(now = Date.now()): boolean {
+  if (isWithinInitialGracePeriod(now)) {
+    return false;
+  }
+  const { state } = readSmartLinkState();
+  if (now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) {
+    return false;
+  }
+  if (state.cooldownUntil > now) {
+    return false;
+  }
+  return true;
+}
+
+export function recordSmartLinkReturn(now = Date.now()) {
+  const { state } = readSmartLinkState();
+  if (!state.pendingReturnCooldown) return;
+  if (state.leftAt > 0 && now - state.leftAt < SMARTLINK_DOUBLE_TAP_GUARD_MS) return;
+
+  writeSmartLinkState({
+    ...state,
+    status: 'idle',
+    targetUrl: '',
+    isExternal: false,
+    pendingReturnCooldown: false,
+    cooldownUntil: Math.max(state.cooldownUntil, now + SMARTLINK_COOLDOWN_MS)
+  });
+}
+
 export function triggerSmartLinkRedirect(
   links: string[],
   _targetUrl: string = '',
@@ -172,6 +210,8 @@ export function triggerSmartLinkRedirect(
 ): boolean {
   if (!links.length) return false;
   const now = Date.now();
+  if (!isSmartLinkAllowedNow(now)) return false;
+
   const { state } = readSmartLinkState();
   const idx = Math.abs(state.nextIdx) % links.length;
   const smartUrl = links[idx];
@@ -183,7 +223,8 @@ export function triggerSmartLinkRedirect(
     isExternal: false,
     leftAt: now,
     cooldownUntil: now + SMARTLINK_COOLDOWN_MS,
-    nextIdx: (idx + 1) % links.length
+    nextIdx: (idx + 1) % links.length,
+    pendingReturnCooldown: true
   });
 
   return openSmartLinkInNewTab(smartUrl);
