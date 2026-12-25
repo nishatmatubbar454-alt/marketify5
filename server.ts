@@ -549,6 +549,34 @@ async function startServer() {
     return false;
   };
 
+  const getServerSessionSecret = (): string => {
+    const envSec = (process.env.SESSION_SECRET || process.env.R2_CONFIG_ENC_KEY || '').trim();
+    if (envSec) return envSec;
+    const authConfig = readAuthConfig();
+    return `${authConfig.salt}:${authConfig.hash}`;
+  };
+
+  const createServerSessionToken = (): string => {
+    const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const payload = `mk_w_${exp}`;
+    const sig = crypto.createHmac('sha256', getServerSessionSecret()).update(payload).digest('hex');
+    return `${payload}.${sig}`;
+  };
+
+  const verifyServerSignedToken = (token: string): boolean => {
+    if (!token || !token.startsWith('mk_w_')) return false;
+    const dotIdx = token.indexOf('.');
+    if (dotIdx <= 0) return false;
+    const payload = token.slice(0, dotIdx);
+    const sig = token.slice(dotIdx + 1);
+    const exp = Number(payload.slice(5));
+    if (!Number.isFinite(exp) || exp <= Date.now()) return false;
+    const expected = crypto.createHmac('sha256', getServerSessionSecret()).update(payload).digest('hex');
+    const a = Buffer.from(sig, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  };
+
   // Strict Admin Authorization Middleware
   function requireAdminAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
     const authHeader = req.headers.authorization || '';
@@ -561,14 +589,18 @@ async function startServer() {
     }
     const sessions = readSessions();
     const session = sessions[token];
-    if (!session || session.role !== 'admin' || session.expiresAt <= Date.now()) {
-      return res.status(401).json({
-        success: false,
-        error: 'সেশন মেয়াদোত্তীর্ণ বা অবৈধ। দয়া করে পুনরায় লগইন করুন।'
-      });
+    if (session && session.role === 'admin' && session.expiresAt > Date.now()) {
+      (req as any).adminSession = session;
+      return next();
     }
-    (req as any).adminSession = session;
-    next();
+    if (verifyServerSignedToken(token) && !sessions[`revoked:${token}`]) {
+      (req as any).adminSession = { role: 'admin', createdAt: Date.now(), expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000 };
+      return next();
+    }
+    return res.status(401).json({
+      success: false,
+      error: 'সেশন মেয়াদোত্তীর্ণ বা অবৈধ। দয়া করে পুনরায় লগইন করুন।'
+    });
   }
 
   // Safe URL scheme verification (guards against XSS pseudo-protocols)
@@ -754,7 +786,7 @@ async function startServer() {
     // Correct password provided - clear lock completely
     loginAttempts.delete(rawIp);
 
-    const token = crypto.randomBytes(32).toString('hex');
+    const token = createServerSessionToken();
     const sessions = readSessions();
     const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
     sessions[token] = {
@@ -776,7 +808,7 @@ async function startServer() {
 
   app.post('/api/auth/verify', (req, res) => {
     const authHeader = req.headers.authorization || '';
-    const token = authHeader.replace(/^Bearer\s+/i, '') || req.body?.token;
+    const token = (authHeader.replace(/^Bearer\s+/i, '').trim()) || (req.body?.token || '').trim();
     if (!token) {
       return res.status(401).json({ success: false, valid: false });
     }
@@ -785,15 +817,21 @@ async function startServer() {
     if (session && session.expiresAt > Date.now()) {
       return res.json({ success: true, valid: true, session: { role: session.role, name: 'Administrator' } });
     }
+    if (verifyServerSignedToken(token) && !sessions[`revoked:${token}`]) {
+      return res.json({ success: true, valid: true, session: { role: 'admin', name: 'Administrator' } });
+    }
     return res.status(401).json({ success: false, valid: false });
   });
 
   app.post('/api/auth/logout', (req, res) => {
     const authHeader = req.headers.authorization || '';
-    const token = authHeader.replace(/^Bearer\s+/i, '') || req.body?.token;
+    const token = (authHeader.replace(/^Bearer\s+/i, '').trim()) || (req.body?.token || '').trim();
     if (token) {
       const sessions = readSessions();
       delete sessions[token];
+      if (token.startsWith('mk_w_')) {
+        sessions[`revoked:${token}`] = { role: 'revoked', createdAt: Date.now(), expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000 };
+      }
       writeSessions(sessions);
     }
     res.json({ success: true });

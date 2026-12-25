@@ -6,6 +6,7 @@ import { formatViews, getVideoCalculatedViews, timeAgo } from '../utils/format';
 import { shareVideo } from '../utils/share';
 import { addHistory, getFavorites, getOptimizedThumbnail, toggleFavorite } from '../utils/helpers';
 import { bumpVideoCounter } from '../hooks/useVideos';
+import { usePeriodicNow } from '../hooks/usePeriodicNow';
 
 export const VideoCard = React.memo(function VideoCard({ video, priority = false }: { video: Video; priority?: boolean }) {
   const [favorite, setFavorite] = useState(() => getFavorites().includes(video.id));
@@ -49,7 +50,8 @@ export const VideoCard = React.memo(function VideoCard({ video, priority = false
     addHistory(video.id);
   };
 
-  const calculatedViews = getVideoCalculatedViews(video);
+  const now = usePeriodicNow();
+  const calculatedViews = getVideoCalculatedViews(video, now);
 
   const thumbnailContent = (
     <div className="relative w-full" style={{ aspectRatio: '16 / 9' }}>
@@ -73,11 +75,6 @@ export const VideoCard = React.memo(function VideoCard({ video, priority = false
       <span className="pointer-events-none absolute bottom-2 left-2.5 z-10 text-[12px] sm:text-[13px] font-medium text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] select-none">
         {formatViews(calculatedViews)}
       </span>
-      {video.duration && (
-        <span className="pointer-events-none absolute bottom-2 right-2 z-10 rounded bg-black/80 px-1.5 py-0.5 text-[11px] font-medium text-white">
-          {video.duration}
-        </span>
-      )}
     </div>
   );
 

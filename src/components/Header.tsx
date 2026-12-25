@@ -24,14 +24,16 @@ import { useTheme } from '../contexts/ThemeContext';
 import { ensureFullCatalogLoaded, useVideos } from '../hooks/useVideos';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { LockHeaderButton } from './lock/LockHeaderButton';
-import { formatViews, timeAgo } from '../utils/format';
+import { formatViews, getVideoCalculatedViews, timeAgo } from '../utils/format';
 import { getContactLink, getOptimizedThumbnail, getTelegramLink } from '../utils/helpers';
+import { usePeriodicNow } from '../hooks/usePeriodicNow';
 import type { Video } from '../types';
 
 export function Header() {
   const { theme, toggleTheme } = useTheme();
   const { videos } = useVideos();
   const { triggerInstall, showGuideModal, setShowGuideModal, isIOS } = usePWAInstall();
+  const now = usePeriodicNow();
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchParams] = useSearchParams();
@@ -231,11 +233,6 @@ export function Header() {
                       <span className="absolute inset-0 grid place-items-center bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity">
                         <PlayIcon size={16} fill="white" className="text-white drop-shadow" />
                       </span>
-                      {v.duration && (
-                        <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 py-0.2 text-[9px] font-medium text-white">
-                          {v.duration}
-                        </span>
-                      )}
                     </div>
 
                     {/* Meta */}
@@ -245,7 +242,7 @@ export function Header() {
                       </h4>
                       <p className="mt-1 text-[11px] text-[#606060] dark:text-white/50 truncate">
                         {v.sourceName ? `${v.sourceName} • ` : ''}
-                        {formatViews(v.views)} • {timeAgo(v.createdAt)}
+                        {formatViews(getVideoCalculatedViews(v, now))} • {timeAgo(v.createdAt)}
                       </p>
                     </div>
                   </div>

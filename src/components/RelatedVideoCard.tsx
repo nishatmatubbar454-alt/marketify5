@@ -5,6 +5,7 @@ import type { Video } from '../types';
 import { bumpVideoCounter } from '../hooks/useVideos';
 import { addHistory, getOptimizedThumbnail } from '../utils/helpers';
 import { formatViews, getVideoCalculatedViews } from '../utils/format';
+import { usePeriodicNow } from '../hooks/usePeriodicNow';
 
 export const RelatedVideoCard = React.memo(function RelatedVideoCard({ video }: { video: Video }) {
   const [liked, setLiked] = useState(false);
@@ -29,7 +30,8 @@ export const RelatedVideoCard = React.memo(function RelatedVideoCard({ video }: 
     addHistory(video.id);
   };
 
-  const calculatedViews = getVideoCalculatedViews(video);
+  const now = usePeriodicNow();
+  const calculatedViews = getVideoCalculatedViews(video, now);
 
   const thumbnailContent = (
     <div className="relative w-full" style={{ aspectRatio: '16 / 9' }}>
@@ -52,11 +54,6 @@ export const RelatedVideoCard = React.memo(function RelatedVideoCard({ video }: 
       <span className="pointer-events-none absolute bottom-1.5 left-2 z-10 text-[11px] font-medium text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] select-none">
         {formatViews(calculatedViews)}
       </span>
-      {video.duration && (
-        <span className="pointer-events-none absolute bottom-1.5 right-1.5 z-10 rounded bg-black/80 px-1.5 py-0.5 text-[10.5px] font-medium text-white">
-          {video.duration}
-        </span>
-      )}
     </div>
   );
 

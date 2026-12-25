@@ -1,211 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import {
-  AlertCircleIcon,
-  CheckCircle2Icon,
-  CloudUploadIcon,
-  FilmIcon,
-  ImageIcon,
-  RefreshCwIcon,
-  UploadIcon,
-  XIcon
-} from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
+import { CheckCircle2Icon, CloudUploadIcon, FilmIcon, ImageIcon, UploadIcon, XIcon } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { ensureFullCatalogLoaded, saveVideo, useVideos } from '../../hooks/useVideos';
 import { extractEmbedSrc } from '../../utils/embed';
 import { uploadThumbnail } from '../../utils/uploadImage';
-
-interface R2UploadJob {
-  jobId: string;
-  targetId: string | null;
-  title: string;
-  thumbnailUrl: string;
-  websiteUrl: string;
-  fallbackEmbedUrl: string;
-  file: File;
-  fileName: string;
-  fileSize: number;
-  duration: string;
-  progress: number;
-  loadedBytes: number;
-  status: 'uploading' | 'saving' | 'done' | 'error';
-  publicUrl?: string;
-  error?: string;
-}
-
-const JOB_EVENT = 'mk-r2-upload-jobs-updated';
-let sharedUploadJobs: R2UploadJob[] = [];
-
-function emitJobsUpdated() {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(JOB_EVENT));
-  }
-}
-
-function updateJob(jobId: string, patch: Partial<R2UploadJob>) {
-  sharedUploadJobs = sharedUploadJobs.map((j) => (j.jobId === jobId ? { ...j, ...patch } : j));
-  emitJobsUpdated();
-}
-
-function removeJob(jobId: string) {
-  sharedUploadJobs = sharedUploadJobs.filter((j) => j.jobId !== jobId);
-  emitJobsUpdated();
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-function readVideoDuration(file: File): Promise<string> {
-  return new Promise((resolve) => {
-    try {
-      const objectUrl = URL.createObjectURL(file);
-      const video = document.createElement('video');
-      video.preload = 'metadata';
-      const done = (value: string) => {
-        URL.revokeObjectURL(objectUrl);
-        resolve(value);
-      };
-      const timer = window.setTimeout(() => done(''), 2500);
-      video.onloadedmetadata = () => {
-        window.clearTimeout(timer);
-        const sec = Math.floor(video.duration || 0);
-        if (!Number.isFinite(sec) || sec <= 0) return done('');
-        const h = Math.floor(sec / 3600);
-        const m = Math.floor((sec % 3600) / 60);
-        const s = sec % 60;
-        if (h > 0) {
-          done(`${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`);
-        } else {
-          done(`${m}:${String(s).padStart(2, '0')}`);
-        }
-      };
-      video.onerror = () => {
-        window.clearTimeout(timer);
-        done('');
-      };
-      video.src = objectUrl;
-    } catch {
-      resolve('');
-    }
-  });
-}
-
-function getAdminAuthHeaders(): Record<string, string> {
-  try {
-    const token = localStorage.getItem('mk-session-token');
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
-}
-
-async function runR2UploadJob(
-  jobId: string,
-  preSigned?: { uploadUrl: string; publicUrl: string; contentType: string }
-) {
-  const job = sharedUploadJobs.find((j) => j.jobId === jobId);
-  if (!job) return;
-
-  updateJob(jobId, { status: 'uploading', progress: 0, loadedBytes: 0, error: '' });
-
-  try {
-    let uploadUrl = preSigned?.uploadUrl || '';
-    let publicUrl = preSigned?.publicUrl || '';
-    let contentType = preSigned?.contentType || '';
-
-    if (!uploadUrl || !publicUrl) {
-      const presignRes = await fetch('/api/r2/presign', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...getAdminAuthHeaders()
-        },
-        body: JSON.stringify({
-          filename: job.file.name,
-          contentType: job.file.type || 'video/mp4',
-          size: job.file.size
-        })
-      });
-
-      const ct = presignRes.headers.get('content-type') || '';
-      const presignData = ct.includes('application/json')
-        ? await presignRes.json().catch(() => null)
-        : null;
-      if (!presignRes.ok || !presignData?.success || !presignData?.uploadUrl || !presignData?.publicUrl) {
-        throw new Error(
-          presignData?.error ||
-          'Cloudflare R2 আপলোড সার্ভিস পাওয়া যায়নি। দয়া করে অ্যাডমিন প্যানেল থেকে একবার লগআউট করে আবার লগইন করুন এবং Settings এ R2 Key চেক করুন।'
-        );
-      }
-
-      uploadUrl = presignData.uploadUrl;
-      publicUrl = presignData.publicUrl;
-      contentType = presignData.contentType || 'video/mp4';
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('PUT', uploadUrl, true);
-      xhr.setRequestHeader('Content-Type', contentType || 'video/mp4');
-
-      xhr.upload.onprogress = (ev) => {
-        if (ev.lengthComputable && ev.total > 0) {
-          const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
-          updateJob(jobId, { progress: pct, loadedBytes: ev.loaded });
-        }
-      };
-
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve();
-        } else {
-          reject(new Error(`R2 আপলোড ব্যর্থ হয়েছে (Status ${xhr.status})।`));
-        }
-      };
-
-      xhr.onerror = () => {
-        reject(new Error('নেটওয়ার্ক সমস্যার কারণে R2 আপলোড সম্পন্ন হয়নি।'));
-      };
-
-      xhr.onabort = () => {
-        reject(new Error('ভিডিও আপলোড বাতিল করা হয়েছে।'));
-      };
-
-      xhr.send(job.file);
-    });
-
-    updateJob(jobId, { status: 'saving', progress: 100, loadedBytes: job.file.size, publicUrl });
-
-    const finalDuration = job.duration || (await readVideoDuration(job.file));
-
-    await saveVideo(job.targetId, {
-      thumbnailUrl: job.thumbnailUrl,
-      embedUrl: publicUrl,
-      websiteUrl: job.websiteUrl,
-      title: job.title,
-      sourceName: 'Marketify',
-      duration: finalDuration,
-      status: 'active'
-    });
-
-    updateJob(jobId, {
-      status: 'done',
-      progress: 100,
-      loadedBytes: job.file.size,
-      publicUrl,
-      duration: finalDuration
-    });
-  } catch (err) {
-    updateJob(jobId, {
-      status: 'error',
-      error: err instanceof Error ? err.message : 'ভিডিও আপলোড ব্যর্থ হয়েছে।'
-    });
-  }
-}
+import { enqueueR2UploadJob, formatBytes, readVideoDuration } from '../../utils/r2UploadQueue';
 
 export function AddVideo() {
   const { id } = useParams<{ id: string }>();
@@ -231,50 +31,7 @@ export function AddVideo() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [r2Status, setR2Status] = useState<{ checked: boolean; configured: boolean; missing: string[] }>({
-    checked: false,
-    configured: true,
-    missing: []
-  });
-  const [jobs, setJobs] = useState<R2UploadJob[]>(() => [...sharedUploadJobs]);
-
-  useEffect(() => {
-    const syncJobs = () => setJobs([...sharedUploadJobs]);
-    window.addEventListener(JOB_EVENT, syncJobs);
-    return () => window.removeEventListener(JOB_EVENT, syncJobs);
-  }, []);
-
-  useEffect(() => {
-    const hasActive = jobs.some((j) => j.status === 'uploading' || j.status === 'saving');
-    if (!hasActive) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [jobs]);
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/r2/status', { headers: getAdminAuthHeaders() })
-      .then((res) => {
-        const ct = res.headers.get('content-type') || '';
-        return res.ok && ct.includes('application/json') ? res.json() : null;
-      })
-      .then((data) => {
-        if (!active || !data?.success) return;
-        setR2Status({
-          checked: true,
-          configured: Boolean(data.configured),
-          missing: Array.isArray(data.missing) ? data.missing : []
-        });
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
+  const [queuedNotice, setQueuedNotice] = useState(false);
 
   useEffect(() => {
     if (!editing) return;
@@ -289,6 +46,7 @@ export function AddVideo() {
     if (!file) return;
     setError('');
     setSuccessMsg('');
+    setQueuedNotice(false);
     setUploading(true);
     try {
       const url = await uploadThumbnail(file);
@@ -306,6 +64,7 @@ export function AddVideo() {
     if (!file) return;
     setError('');
     setSuccessMsg('');
+    setQueuedNotice(false);
 
     const MAX_BYTES = 2 * 1024 * 1024 * 1024;
     if (file.size > MAX_BYTES) {
@@ -332,6 +91,8 @@ export function AddVideo() {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
+    setQueuedNotice(false);
+
     const embedUrl = extractEmbedSrc(embedInput);
     const cleanWebsite = websiteUrl.trim();
 
@@ -344,29 +105,18 @@ export function AddVideo() {
       'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&auto=format&fit=crop&q=60';
     const finalTitle = title.trim() || 'Untitled post';
 
-    // 3rd Option: Direct Cloudflare R2 Upload (instant 0ms form clear + full background upload & auto-publish)
+    // 3rd Option: Direct Cloudflare R2 Upload (instant 0ms clear -> background queue on /erfan/uploads)
     if (selectedVideo) {
-      const jobId = `r2_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      const newJob: R2UploadJob = {
-        jobId,
+      enqueueR2UploadJob({
         targetId: id ?? null,
         title: finalTitle,
         thumbnailUrl: finalThumbnail,
         websiteUrl: cleanWebsite,
         fallbackEmbedUrl: embedUrl,
         file: selectedVideo,
-        fileName: selectedVideo.name,
-        fileSize: selectedVideo.size,
-        duration: selectedDuration,
-        progress: 0,
-        loadedBytes: 0,
-        status: 'uploading'
-      };
+        duration: selectedDuration
+      });
 
-      sharedUploadJobs = [newJob, ...sharedUploadJobs].slice(0, 8);
-      emitJobsUpdated();
-
-      // Clear form immediately (0ms) so admin can post the next video right away
       if (!id) {
         setTitle('');
         setEmbedInput('');
@@ -376,11 +126,13 @@ export function AddVideo() {
       }
       clearSelectedVideo();
 
-      setSuccessMsg('✓ সাবমিট হয়েছে! ব্যাকগ্রাউন্ডে আপলোড হচ্ছে—শেষ হলেই অটো ইউজার প্যানেলে চলে যাবে।');
-      window.setTimeout(() => setSuccessMsg(''), 4000);
+      setQueuedNotice(true);
+      setSuccessMsg('✓ Uploads পেজে পাঠানো হয়েছে! পরের ভিডিও এখনই পোস্ট করতে পারেন।');
+      window.setTimeout(() => {
+        setSuccessMsg('');
+        setQueuedNotice(false);
+      }, 5000);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-
-      void runR2UploadJob(jobId);
       return;
     }
 
@@ -505,7 +257,7 @@ export function AddVideo() {
                     <p className="text-[10px] text-[#606060] dark:text-white/55">
                       {formatBytes(selectedVideo.size)}
                       {selectedDuration ? ` • ${selectedDuration}` : ''}
-                      {' • সাবমিট করলে R2 তে অটো আপলোড হবে'}
+                      {' • সাবমিট করলে Uploads পেজে চলে যাবে'}
                     </p>
                   </div>
                   <button
@@ -528,12 +280,6 @@ export function AddVideo() {
                 </button>
               )}
 
-              {r2Status.checked && !r2Status.configured && (
-                <p className="mt-1 text-[10px] text-amber-700 dark:text-amber-400">
-                  নোট: Cloudflare R2 সেটআপ বাকি আছে ({r2Status.missing.join(', ')})।
-                </p>
-              )}
-
               <input
                 ref={videoFileRef}
                 type="file"
@@ -552,10 +298,17 @@ export function AddVideo() {
         )}
 
         {successMsg && (
-          <p className="flex items-center gap-1.5 text-[12px] font-semibold text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2Icon size={14} className="shrink-0" />
-            <span>{successMsg}</span>
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-semibold text-emerald-600 dark:text-emerald-400">
+            <span className="flex items-center gap-1.5">
+              <CheckCircle2Icon size={14} className="shrink-0" />
+              {successMsg}
+            </span>
+            {queuedNotice && (
+              <Link to="/erfan/uploads" className="underline underline-offset-2">
+                Uploads দেখুন
+              </Link>
+            )}
+          </div>
         )}
 
         <button
@@ -576,90 +329,6 @@ export function AddVideo() {
                   : 'Publish'}
         </button>
       </form>
-
-      {jobs.length > 0 && (
-        <div className="mt-3 max-w-md space-y-2">
-          <p className="text-[11px] font-semibold text-[#505050] dark:text-white/60">
-            Cloudflare R2 ব্যাকগ্রাউন্ড আপলোড
-          </p>
-          {jobs.map((job) => (
-            <div
-              key={job.jobId}
-              className="rounded-xl bg-white p-3 shadow-sm ring-1 ring-black/5 dark:bg-panel dark:ring-white/5"
-            >
-              <div className="flex items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[12px] font-semibold text-[#0f0f0f] dark:text-white">
-                    {job.title}
-                  </p>
-                  <p className="truncate text-[10px] text-[#707070] dark:text-white/50">
-                    {job.fileName} • {formatBytes(job.fileSize)}
-                  </p>
-                </div>
-
-                {job.status === 'error' && (
-                  <button
-                    type="button"
-                    onClick={() => void runR2UploadJob(job.jobId)}
-                    className="flex shrink-0 items-center gap-1 rounded bg-black/5 px-2 py-1 text-[10px] font-semibold text-[#0f0f0f] hover:bg-black/10 dark:bg-white/10 dark:text-white"
-                  >
-                    <RefreshCwIcon size={11} />
-                    আবার
-                  </button>
-                )}
-
-                {(job.status === 'done' || job.status === 'error') && (
-                  <button
-                    type="button"
-                    onClick={() => removeJob(job.jobId)}
-                    aria-label="Dismiss"
-                    className="shrink-0 rounded p-0.5 text-[#808080] hover:bg-black/5 hover:text-[#0f0f0f] dark:hover:bg-white/10 dark:hover:text-white"
-                  >
-                    <XIcon size={13} />
-                  </button>
-                )}
-              </div>
-
-              {(job.status === 'uploading' || job.status === 'saving') && (
-                <div className="mt-2">
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
-                    <div
-                      className="h-full rounded-full bg-brand transition-[width] duration-200"
-                      style={{ width: `${Math.max(4, job.progress)}%` }}
-                    />
-                  </div>
-                  <p className="mt-1 text-[10px] text-[#606060] dark:text-white/55">
-                    {job.status === 'saving'
-                      ? 'আপলোড শেষ! লিংক অটো যুক্ত করে পাবলিশ করা হচ্ছে...'
-                      : `আপলোড হচ্ছে: ${job.progress}% (${formatBytes(job.loadedBytes)} / ${formatBytes(job.fileSize)})`}
-                  </p>
-                </div>
-              )}
-
-              {job.status === 'done' && (
-                <div className="mt-1.5 space-y-0.5">
-                  <p className="flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2Icon size={13} className="shrink-0" />
-                    R2 আপলোড সম্পন্ন ও ওয়েবসাইটে পাবলিশ হয়েছে!
-                  </p>
-                  {job.publicUrl && (
-                    <p className="truncate text-[10px] text-[#707070] dark:text-white/45">
-                      {job.publicUrl}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {job.status === 'error' && (
-                <p className="mt-1.5 flex items-center gap-1 text-[11px] text-red-600 dark:text-red-400">
-                  <AlertCircleIcon size={13} className="shrink-0" />
-                  <span>{job.error}</span>
-                </p>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
     </AdminLayout>
   );
 }

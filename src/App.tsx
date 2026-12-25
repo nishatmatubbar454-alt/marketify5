@@ -20,6 +20,7 @@ import { FavoritesPage } from './pages/FavoritesPage';
 import { Login } from './pages/admin/Login';
 import { Dashboard } from './pages/admin/Dashboard';
 import { AddVideo } from './pages/admin/AddVideo';
+import { UploadQueue } from './pages/admin/UploadQueue';
 import { AdsManagement } from './pages/admin/AdsManagement';
 import { Settings } from './pages/admin/Settings';
 import { DeviceAnalytics } from './pages/admin/DeviceAnalytics';
@@ -93,6 +94,14 @@ export function App() {
               element={
                 <RequireRole>
                   <AddVideo />
+                </RequireRole>
+              }
+            />
+            <Route
+              path="/erfan/uploads"
+              element={
+                <RequireRole>
+                  <UploadQueue />
                 </RequireRole>
               }
             />

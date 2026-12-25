@@ -67,7 +67,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         Authorization: `Bearer ${token}`
       }
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (res.status === 401) {
+          return { valid: false };
+        }
+        const ct = res.headers.get('content-type') || '';
+        return res.ok && ct.includes('application/json') ? res.json() : null;
+      })
       .then((data) => {
         if (data && data.valid && data.session) {
           setSession(data.session);

@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { ArrowLeftIcon, HandshakeIcon, LogOutIcon, ShieldCheckIcon } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useR2UploadQueue } from '../../utils/r2UploadQueue';
 
 interface AdminLayoutProps {
   title: string;
@@ -11,9 +12,14 @@ interface AdminLayoutProps {
 export function AdminLayout({ title, children }: AdminLayoutProps) {
   const { logout } = useAuth();
   const navigate = useNavigate();
+  const { jobs } = useR2UploadQueue();
+
+  const pendingUploads = jobs.length;
+  const hasUploadError = jobs.some((j) => j.status === 'error');
 
   const links = [
     { to: '/erfan/add', label: 'Post Add' },
+    { to: '/erfan/uploads', label: 'Uploads', badge: pendingUploads, badgeError: hasUploadError },
     { to: '/erfan/dashboard', label: 'Post History' },
     { to: '/erfan/trash', label: 'রিসাইকেল বিন (Trash)' },
     { to: '/erfan/analytics', label: 'App Installs' },
@@ -80,7 +86,20 @@ export function AdminLayout({ title, children }: AdminLayoutProps) {
                 }`
               }
             >
-              {link.label}
+              <span className="inline-flex items-center gap-1.5">
+                {link.label}
+                {typeof link.badge === 'number' && link.badge > 0 && (
+                  <span
+                    className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold ${
+                      link.badgeError
+                        ? 'bg-red-500 text-white'
+                        : 'bg-brand text-[#0f0f0f]'
+                    }`}
+                  >
+                    {link.badge}
+                  </span>
+                )}
+              </span>
             </NavLink>
           ))}
         </nav>
