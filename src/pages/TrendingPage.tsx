@@ -99,7 +99,7 @@ export function TrendingPage() {
   };
 
   return (
-    <div className="min-h-screen w-full bg-white dark:bg-ink">
+    <div className="min-h-screen w-full bg-transparent">
       <Header />
       <main className="mx-auto w-full max-w-[1100px] px-3 pb-28 sm:pb-32 pt-3">
         <BannerAd />

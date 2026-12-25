@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { useAuth } from '../../contexts/AuthContext';
-import { getImgBBKey, setImgBBKey } from '../../utils/uploadImage';
+import { getImgBBKey, setImgBBKey, uploadThumbnail } from '../../utils/uploadImage';
 import { getContactLink, getTelegramLink, setContactLink, setTelegramLink } from '../../utils/helpers';
 import { useDownloadDirectLink, setDownloadDirectLink, DEFAULT_DOWNLOAD_LINK } from '../../utils/downloadLink';
+import { DEFAULT_SITE_LOGO, FALLBACK_SITE_LOGO, setSiteLogo, useSiteLogo } from '../../utils/siteLogo';
 
 const DEFAULT_FIREBASE_CONFIG_STR = JSON.stringify({
   apiKey: "AIzaSyCzIdArW-CMPtDomdsprqW39RG7QNHs1RM",
@@ -24,6 +25,19 @@ export function Settings() {
   const [newPass, setNewPass] = useState('');
   const [passMsg, setPassMsg] = useState('');
   const [passError, setPassError] = useState('');
+
+  // Website Logo state (connected to Firebase Realtime Database)
+  const { logoUrl } = useSiteLogo();
+  const [logoInput, setLogoInput] = useState(logoUrl);
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoSaving, setLogoSaving] = useState(false);
+  const [logoMsg, setLogoMsg] = useState('');
+  const [logoError, setLogoError] = useState('');
+  const logoFileRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    setLogoInput(logoUrl);
+  }, [logoUrl]);
 
   // Download Direct Link state (connected to Firebase Realtime Database)
   const { downloadLink } = useDownloadDirectLink();
@@ -170,6 +184,58 @@ export function Settings() {
     window.setTimeout(() => setSocialMsg(''), 2500);
   };
 
+  const handlePickLogoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLogoError('');
+    setLogoMsg('');
+    setLogoUploading(true);
+    try {
+      const uploadedUrl = await uploadThumbnail(file);
+      setLogoInput(uploadedUrl);
+      await setSiteLogo(uploadedUrl);
+      setLogoMsg('✓ নতুন লোগো আপলোড হয়ে সব ফায়ারবেসে আপডেট হয়েছে!');
+      window.setTimeout(() => setLogoMsg(''), 3500);
+    } catch (err) {
+      setLogoError(err instanceof Error ? err.message : 'লোগো আপলোড ব্যর্থ হয়েছে।');
+    } finally {
+      setLogoUploading(false);
+      if (logoFileRef.current) logoFileRef.current.value = '';
+    }
+  };
+
+  const handleSaveLogo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLogoError('');
+    setLogoMsg('');
+    setLogoSaving(true);
+    try {
+      await setSiteLogo(logoInput);
+      setLogoMsg('✓ ওয়েবসাইটের লোগো সব ফায়ারবেসে আপডেট হয়েছে!');
+      window.setTimeout(() => setLogoMsg(''), 3500);
+    } catch {
+      setLogoError('লোগো সংরক্ষণ ব্যর্থ হয়েছে।');
+    } finally {
+      setLogoSaving(false);
+    }
+  };
+
+  const handleResetLogo = async () => {
+    setLogoError('');
+    setLogoMsg('');
+    setLogoSaving(true);
+    try {
+      await setSiteLogo(DEFAULT_SITE_LOGO);
+      setLogoInput(DEFAULT_SITE_LOGO);
+      setLogoMsg('✓ ডিফল্ট লোগো সেট ও ফায়ারবেসে আপডেট হয়েছে!');
+      window.setTimeout(() => setLogoMsg(''), 3500);
+    } catch {
+      setLogoError('ডিফল্ট লোগো সেট করা যায়নি।');
+    } finally {
+      setLogoSaving(false);
+    }
+  };
+
   const handleSaveDownloadLink = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingDownload(true);
@@ -291,6 +357,83 @@ export function Settings() {
   return (
     <AdminLayout title="Settings">
       <div className="max-w-2xl space-y-6 pb-12">
+        {/* 0. Website Logo Management (Firebase RTDB synced) */}
+        <section className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/5 dark:bg-panel dark:ring-white/5 border-l-4 border-purple-500">
+          <h2 className="text-[16px] font-semibold text-[#0f0f0f] dark:text-white">
+            ওয়েবসাইটের লোগো (Website Logo)
+          </h2>
+          <p className="mt-1 text-[12px] text-[#606060] dark:text-white/50">
+            যেকোনো সময় এখান থেকে নতুন লোগো আপলোড বা ইমেজ লিংক দিয়ে পরিবর্তন করুন—সাথে সাথে সব ফায়ারবেসে আপডেট হয়ে পুরো সাইটে দেখা যাবে।
+          </p>
+
+          <form onSubmit={handleSaveLogo} className="mt-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex h-16 min-w-[160px] max-w-[240px] items-center justify-center rounded-lg bg-[#fbf3de] px-3 py-1.5 ring-1 ring-black/10">
+                <img
+                  src={logoInput.trim() || DEFAULT_SITE_LOGO}
+                  alt="Logo preview"
+                  onError={(e) => {
+                    const img = e.currentTarget as HTMLImageElement;
+                    if (img.src !== FALLBACK_SITE_LOGO) {
+                      img.src = FALLBACK_SITE_LOGO;
+                    }
+                  }}
+                  className="max-h-full max-w-full object-contain"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => logoFileRef.current?.click()}
+                disabled={logoUploading || logoSaving}
+                className="rounded-md bg-[#0f0f0f] px-3.5 py-2 text-[12.5px] font-semibold text-white hover:opacity-90 disabled:opacity-50 dark:bg-white dark:text-[#0f0f0f]"
+              >
+                {logoUploading ? 'আপলোড হচ্ছে...' : 'গ্যালারি থেকে লোগো আপলোড'}
+              </button>
+              <input
+                ref={logoFileRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePickLogoFile}
+                className="hidden"
+              />
+            </div>
+
+            <label className="block">
+              <span className="block text-[12px] font-semibold uppercase tracking-wide text-[#606060] dark:text-white/50">
+                Logo Image URL
+              </span>
+              <input
+                type="text"
+                value={logoInput}
+                onChange={(e) => setLogoInput(e.target.value)}
+                placeholder="https://i.ibb.co/..."
+                className="mt-1.5 w-full rounded-md bg-black/5 px-3 py-2.5 font-mono text-[12px] text-[#0f0f0f] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white"
+              />
+            </label>
+
+            {logoError && <p className="text-[12px] text-red-600 dark:text-red-400">{logoError}</p>}
+            {logoMsg && <p className="text-[12px] font-medium text-emerald-600 dark:text-emerald-400">{logoMsg}</p>}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={logoSaving || logoUploading}
+                className="rounded-md bg-purple-600 px-4 py-2 text-[13px] font-bold text-white hover:bg-purple-700 disabled:opacity-50"
+              >
+                {logoSaving ? 'সংরক্ষণ হচ্ছে...' : 'লোগো সেভ ও সিঙ্ক করুন'}
+              </button>
+              <button
+                type="button"
+                onClick={handleResetLogo}
+                disabled={logoSaving || logoUploading}
+                className="rounded-md bg-black/10 px-4 py-2 text-[13px] font-semibold text-[#0f0f0f] hover:bg-black/15 disabled:opacity-50 dark:bg-white/10 dark:text-white"
+              >
+                ডিফল্ট লোগো
+              </button>
+            </div>
+          </form>
+        </section>
+
         {/* 1. Telegram & Contact Links Management */}
         <section className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/5 dark:bg-panel dark:ring-white/5">
           <h2 className="text-[16px] font-semibold text-[#0f0f0f] dark:text-white">

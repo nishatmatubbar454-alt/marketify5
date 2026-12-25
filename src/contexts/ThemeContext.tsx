@@ -1,37 +1,42 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-type Theme = 'light' | 'dark';
+export type WallpaperTheme = 'gold' | 'silver';
 
 interface ThemeValue {
-  theme: Theme;
+  theme: WallpaperTheme;
   toggleTheme: () => void;
 }
 
-const ThemeContext = createContext<ThemeValue>({ theme: 'light', toggleTheme: () => {} });
+const STORAGE_KEY = 'mk-wallpaper-v2';
+const ThemeContext = createContext<ThemeValue>({ theme: 'gold', toggleTheme: () => {} });
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const stored = localStorage.getItem('mk-theme');
-    if (stored === 'light' || stored === 'dark') {
-      return stored;
+  const [theme, setTheme] = useState<WallpaperTheme>(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY) === 'silver' ? 'silver' : 'gold';
+    } catch {
+      return 'gold';
     }
-    return 'dark';
   });
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    root.style.colorScheme = theme;
-    localStorage.setItem('mk-theme', theme);
+    // Both wallpapers are bright light-toned images, so keep dark class off
+    // to ensure crisp dark foreground text stays readable everywhere.
+    root.classList.remove('dark');
+    root.setAttribute('data-wallpaper', theme);
+    root.style.colorScheme = 'light';
+    try {
+      localStorage.setItem(STORAGE_KEY, theme);
+    } catch {}
   }, [theme]);
 
   return (
     <ThemeContext.Provider
-      value={{ theme, toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) }}
+      value={{
+        theme,
+        toggleTheme: () => setTheme((t) => (t === 'gold' ? 'silver' : 'gold'))
+      }}
     >
       {children}
     </ThemeContext.Provider>

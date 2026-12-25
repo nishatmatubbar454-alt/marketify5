@@ -58,7 +58,7 @@ export const RelatedVideoCard = React.memo(function RelatedVideoCard({ video }: 
   );
 
   return (
-    <article className="overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-black/5 dark:bg-panel dark:ring-white/5">
+    <article className="overflow-hidden rounded-lg mk-card-surface shadow-sm">
       {isExternal ? (
         <a
           href={externalHref}

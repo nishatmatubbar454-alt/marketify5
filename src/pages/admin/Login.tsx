@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { EyeIcon, EyeOffIcon, LockIcon } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { FALLBACK_SITE_LOGO, useSiteLogo } from '../../utils/siteLogo';
 
 export function Login() {
   const { login } = useAuth();
+  const { logoUrl } = useSiteLogo();
   const navigate = useNavigate();
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -33,13 +35,15 @@ export function Login() {
       >
         <div className="mb-5 flex items-center gap-2">
           <img
-            src="/logo-custom.png"
+            src={logoUrl}
             alt="Marketify"
             onError={(e) => {
-              (e.currentTarget as HTMLImageElement).src =
-                'https://i.ibb.co.com/MxhXk6GR/Background-Eraser-20261024-180032699.png';
+              const img = e.currentTarget as HTMLImageElement;
+              if (img.src !== FALLBACK_SITE_LOGO) {
+                img.src = FALLBACK_SITE_LOGO;
+              }
             }}
-            className="h-10 w-auto object-contain"
+            className="h-11 w-auto object-contain"
           />
         </div>
         <h1 className="text-[17px] font-semibold text-white">Erfan Portal Login</h1>

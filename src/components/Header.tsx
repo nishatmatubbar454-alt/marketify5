@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeftIcon,
   BookmarkIcon,
   ClockIcon,
   FlameIcon,
@@ -27,10 +28,12 @@ import { LockHeaderButton } from './lock/LockHeaderButton';
 import { formatViews, getVideoCalculatedViews, timeAgo } from '../utils/format';
 import { getContactLink, getOptimizedThumbnail, getTelegramLink } from '../utils/helpers';
 import { usePeriodicNow } from '../hooks/usePeriodicNow';
+import { FALLBACK_SITE_LOGO, useSiteLogo } from '../utils/siteLogo';
 import type { Video } from '../types';
 
 export function Header() {
   const { theme, toggleTheme } = useTheme();
+  const { logoUrl } = useSiteLogo();
   const { videos } = useVideos();
   const { triggerInstall, showGuideModal, setShowGuideModal, isIOS } = usePWAInstall();
   const now = usePeriodicNow();
@@ -39,6 +42,12 @@ export function Header() {
   const [searchParams] = useSearchParams();
   const [term, setTerm] = useState(searchParams.get('q') || '');
   const navigate = useNavigate();
+
+  React.useEffect(() => {
+    const closeSearch = () => setSearchOpen(false);
+    window.addEventListener('mk-close-search', closeSearch);
+    return () => window.removeEventListener('mk-close-search', closeSearch);
+  }, []);
 
   // Instant live filtered video search results
   const liveResults = useMemo(() => {
@@ -91,7 +100,7 @@ export function Header() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 bg-white dark:bg-[#0f0f0f] border-b border-black/10 dark:border-white/10 transition-colors">
+      <header className="sticky top-0 z-40 mk-header-surface border-b transition-colors">
         <div className="mx-auto flex h-16 sm:h-20 w-full max-w-[1100px] items-center gap-2 px-3">
           <button
             type="button"
@@ -103,15 +112,17 @@ export function Header() {
             {menuOpen ? <XIcon size={24} /> : <MenuIcon size={24} />}
           </button>
 
-          <Link to="/" className="flex items-center active:scale-[0.98] transition-transform flex-1 min-w-0" aria-label="Marketify home">
+          <Link to="/" className="-ml-3 flex items-center active:scale-[0.98] transition-transform flex-1 min-w-0" aria-label="Marketify home">
             <img
-              src="/logo-custom.png"
+              src={logoUrl}
               alt="Marketify"
               onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src =
-                  'https://i.ibb.co.com/MxhXk6GR/Background-Eraser-20261024-180032699.png';
+                const img = e.currentTarget as HTMLImageElement;
+                if (img.src !== FALLBACK_SITE_LOGO) {
+                  img.src = FALLBACK_SITE_LOGO;
+                }
               }}
-              className="h-13 sm:h-16 w-auto max-w-[240px] sm:max-w-[320px] object-contain drop-shadow-md"
+              className="h-14 sm:h-[68px] w-auto max-w-[205px] sm:max-w-[300px] object-contain object-left drop-shadow-sm"
             />
           </Link>
 
@@ -120,15 +131,15 @@ export function Header() {
           <button
             type="button"
             onClick={toggleTheme}
-            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            aria-label={`Switch to ${theme === 'gold' ? 'silver' : 'gold'} wallpaper`}
             className="flex h-7 w-[54px] items-center rounded-full bg-black/10 dark:bg-[#2a2a2a] px-1 active:scale-95 transition-all"
           >
             <span
               className={`grid h-5 w-5 place-items-center rounded-full shadow-sm transition-transform duration-200 ease-out ${
-                theme === 'dark' ? 'translate-x-[26px] bg-white text-[#0f0f0f]' : 'translate-x-0 bg-white text-amber-500'
+                theme === 'gold' ? 'translate-x-[26px] bg-white text-[#0f0f0f]' : 'translate-x-0 bg-white text-amber-500'
               }`}
             >
-              {theme === 'dark' ? <MoonIcon size={12} /> : <SunIcon size={12} />}
+              {theme === 'gold' ? <MoonIcon size={12} /> : <SunIcon size={12} />}
             </span>
           </button>
 
@@ -149,40 +160,43 @@ export function Header() {
 
       {/* Live Search Modal Overlay */}
       {searchOpen && (
-        <div className="fixed inset-0 z-50 bg-white text-[#0f0f0f] dark:bg-[#0f0f0f] dark:text-white flex flex-col animate-in fade-in duration-150">
+        <div className="fixed inset-0 z-50 mk-wallpaper-overlay text-[#0f0f0f] flex flex-col animate-in fade-in duration-150">
           {/* Top Search Input Bar */}
-          <div className="mx-auto flex h-14 w-full max-w-[1100px] items-center gap-2 px-3 border-b border-black/10 dark:border-white/10">
-            <form onSubmit={submitSearch} className="relative flex flex-1 items-center rounded-full bg-black/5 dark:bg-[#222] px-3.5 py-1.5 focus-within:ring-2 focus-within:ring-brand">
-              <SearchIcon size={18} className="text-black/50 dark:text-white/60 shrink-0 mr-2" />
-              <input
-                autoFocus
-                value={term}
-                onChange={(e) => setTerm(e.target.value)}
-                placeholder="ভিডিওর নাম লিখে সার্চ করুন / Search videos..."
-                className="w-full bg-transparent text-sm text-[#0f0f0f] dark:text-white placeholder:text-black/40 dark:placeholder:text-white/40 focus:outline-none"
-              />
-              {term && (
-                <button
-                  type="button"
-                  onClick={handleClearSearch}
-                  aria-label="Clear search"
-                  className="grid h-6 w-6 place-items-center rounded-full text-black/50 hover:text-black dark:text-white/60 dark:hover:text-white hover:bg-black/10 dark:hover:bg-white/10"
-                >
-                  <XIcon size={14} />
-                </button>
-              )}
-            </form>
-            <button
-              type="button"
-              onClick={() => setSearchOpen(false)}
-              className="text-sm font-medium text-black/70 hover:text-black dark:text-white/80 dark:hover:text-white px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-            >
-              বাতিল
-            </button>
+          <div className="mk-header-surface border-b">
+            <div className="mx-auto flex h-14 w-full max-w-[1100px] items-center gap-2 px-2.5">
+              <button
+                type="button"
+                onClick={() => setSearchOpen(false)}
+                aria-label="Back"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-[#0f0f0f] hover:bg-black/5 active:scale-90 transition-all"
+              >
+                <ArrowLeftIcon size={22} />
+              </button>
+              <form onSubmit={submitSearch} className="relative flex flex-1 items-center rounded-full bg-white/75 px-3.5 py-1.5 ring-1 ring-black/10 focus-within:ring-2 focus-within:ring-brand">
+                <SearchIcon size={18} className="text-black/50 shrink-0 mr-2" />
+                <input
+                  autoFocus
+                  value={term}
+                  onChange={(e) => setTerm(e.target.value)}
+                  placeholder="Search"
+                  className="w-full bg-transparent text-sm text-[#0f0f0f] placeholder:text-black/45 focus:outline-none"
+                />
+                {term && (
+                  <button
+                    type="button"
+                    onClick={handleClearSearch}
+                    aria-label="Clear search"
+                    className="grid h-6 w-6 place-items-center rounded-full text-black/50 hover:text-black hover:bg-black/10"
+                  >
+                    <XIcon size={14} />
+                  </button>
+                )}
+              </form>
+            </div>
           </div>
 
           {/* Search Content & Live Results */}
-          <div className="flex-1 overflow-y-auto p-3 max-w-[1100px] mx-auto w-full">
+          <div className="flex-1 overflow-y-auto p-3 pb-28 sm:pb-32 max-w-[1100px] mx-auto w-full">
             {term.trim() ? (
               <div className="mb-3 flex items-center justify-between">
                 <span className="text-xs font-medium text-black/70 dark:text-white/70">
@@ -215,7 +229,7 @@ export function Header() {
                     key={v.id}
                     data-smartlink-target={`/video/${v.id}`}
                     onClick={() => handleSelectVideo(v.id)}
-                    className="flex cursor-pointer items-center gap-3 rounded-xl bg-black/5 hover:bg-black/10 border border-black/5 dark:bg-[#1a1a1a] dark:hover:bg-[#252525] dark:border-white/5 group p-2 transition-colors"
+                    className="flex cursor-pointer items-center gap-3 rounded-xl mk-card-surface hover:brightness-[0.98] group p-2 transition-all shadow-sm"
                   >
                     {/* Thumbnail */}
                     <div className="relative h-16 w-28 shrink-0 overflow-hidden rounded-lg bg-neutral-200 dark:bg-neutral-800">
@@ -270,19 +284,21 @@ export function Header() {
 
       {/* Slide-out Menu */}
       {menuOpen && (
-        <div className="fixed inset-0 z-50 flex">
+        <div className="fixed inset-0 z-[70] flex">
           <div className="absolute inset-0 bg-black/60" onClick={() => setMenuOpen(false)} />
           <aside className="relative flex w-[280px] flex-col bg-white text-[#0f0f0f] dark:bg-[#121212] dark:text-white shadow-2xl">
             <div className="flex h-14 items-center justify-between px-4 border-b border-black/10 dark:border-white/10">
               <Link to="/" onClick={() => setMenuOpen(false)} className="flex items-center" aria-label="Marketify home">
                 <img
-                  src="/logo-custom.png"
+                  src={logoUrl}
                   alt="Marketify"
                   onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src =
-                      'https://i.ibb.co.com/MxhXk6GR/Background-Eraser-20261024-180032699.png';
+                    const img = e.currentTarget as HTMLImageElement;
+                    if (img.src !== FALLBACK_SITE_LOGO) {
+                      img.src = FALLBACK_SITE_LOGO;
+                    }
                   }}
-                  className="h-11 sm:h-12 w-auto max-w-[180px] object-contain drop-shadow"
+                  className="h-12 sm:h-14 w-auto max-w-[200px] object-contain drop-shadow-sm"
                 />
               </Link>
               <button

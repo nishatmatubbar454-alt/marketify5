@@ -12,12 +12,14 @@ export function BottomNav() {
   }
 
   const handleTabClick = (targetPath: string) => {
+    window.dispatchEvent(new Event('mk-close-search'));
     if (location.pathname === targetPath) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
   const handleCenterClick = () => {
+    window.dispatchEvent(new Event('mk-close-search'));
     if (location.pathname === '/') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
@@ -28,9 +30,9 @@ export function BottomNav() {
   return (
     <nav
       aria-label="Bottom Navigation"
-      className="fixed bottom-2 sm:bottom-3 inset-x-0 z-40 px-2 sm:px-3 flex justify-center pointer-events-none select-none"
+      className="fixed bottom-2 sm:bottom-3 inset-x-0 z-[60] px-2 sm:px-3 flex justify-center pointer-events-none select-none"
     >
-      <div className="pointer-events-auto w-full max-w-[340px] sm:max-w-[370px] bg-[#fffdf9]/95 dark:bg-[#181817]/95 backdrop-blur-md rounded-full px-2.5 py-1 sm:py-1.5 shadow-[0_8px_24px_rgba(40,25,10,0.14)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.65)] border border-[#ebdcc7]/90 dark:border-white/10 flex items-center justify-between relative transition-all">
+      <div className="pointer-events-auto w-full max-w-[340px] sm:max-w-[370px] mk-nav-surface rounded-full px-2.5 py-1 sm:py-1.5 shadow-[0_8px_24px_rgba(40,25,10,0.14)] border flex items-center justify-between relative transition-all">
         
         {/* Left: Home & Trending */}
         <div className="flex items-center justify-around flex-1 pr-0.5">

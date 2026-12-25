@@ -13,28 +13,93 @@ html {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   text-rendering: optimizeLegibility;
-}
-
-html.dark {
-  color-scheme: dark;
-}
-
-html:not(.dark) {
   color-scheme: light;
+  --mk-header-bg: rgba(255, 250, 236, 0.80);
+  --mk-header-border: rgba(196, 152, 65, 0.28);
+  --mk-card-bg: rgba(255, 252, 244, 0.86);
+  --mk-card-border: rgba(196, 152, 65, 0.24);
+  --mk-nav-bg: rgba(255, 250, 238, 0.88);
+  --mk-nav-border: rgba(196, 152, 65, 0.35);
+  background-color: #fbf3de;
+}
+
+html[data-wallpaper="silver"] {
+  --mk-header-bg: rgba(255, 255, 255, 0.82);
+  --mk-header-border: rgba(120, 128, 145, 0.22);
+  --mk-card-bg: rgba(255, 255, 255, 0.88);
+  --mk-card-border: rgba(120, 128, 145, 0.20);
+  --mk-nav-bg: rgba(255, 255, 255, 0.90);
+  --mk-nav-border: rgba(120, 128, 145, 0.26);
+  background-color: #f4f5f8;
 }
 
 body {
+  position: relative;
+  min-height: 100vh;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #ffffff;
+  background-color: transparent;
   color: #0f0f0f;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition: color 0.2s ease;
 }
 
-html.dark body {
-  background-color: #0f0f0f;
-  color: #ffffff;
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: #fbf3de;
+  background-image: url('/assets/wallpapers/wp-gold.jpg'), url('https://i.ibb.co/SDHTXPxJ/1798216078266.jpg');
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
+  transition: background-image 0.25s ease, background-color 0.25s ease;
+}
+
+html[data-wallpaper="silver"] body::before {
+  background-color: #f4f5f8;
+  background-image: url('/assets/wallpapers/wp-silver.jpg'), url('https://i.ibb.co/8DpFzT6n/1798216018103.jpg');
+}
+
+#root {
+  position: relative;
+  z-index: 0;
+}
+
+.mk-header-surface {
+  background-color: var(--mk-header-bg);
+  border-color: var(--mk-header-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.mk-card-surface {
+  background-color: var(--mk-card-bg);
+  border: 1px solid var(--mk-card-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.mk-nav-surface {
+  background-color: var(--mk-nav-bg);
+  border-color: var(--mk-nav-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.mk-wallpaper-overlay {
+  background-color: #fbf3de;
+  background-image: url('/assets/wallpapers/wp-gold.jpg'), url('https://i.ibb.co/SDHTXPxJ/1798216078266.jpg');
+  background-size: cover;
+  background-position: center center;
+  background-repeat: no-repeat;
+}
+
+html[data-wallpaper="silver"] .mk-wallpaper-overlay {
+  background-color: #f4f5f8;
+  background-image: url('/assets/wallpapers/wp-silver.jpg'), url('https://i.ibb.co/8DpFzT6n/1798216018103.jpg');
 }
 
 button, a, input, select, textarea, [role="button"] {

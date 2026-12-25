@@ -235,12 +235,12 @@ export function VideoPage() {
   const isResolving = !video && (fetchingDirect || (loading && !notFound));
 
   return (
-    <div className="min-h-screen w-full bg-white dark:bg-ink">
+    <div className="min-h-screen w-full bg-transparent">
       <Header />
       <main className="mx-auto w-full max-w-[1100px] px-2 pb-28 sm:pb-32 pt-2">
         <BannerAd />
 
-        <section className="mt-2 overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-black/5 dark:bg-panel dark:ring-white/5">
+        <section className="mt-2 overflow-hidden rounded-lg mk-card-surface shadow-sm">
           {isResolving ? (
             /* Smooth Fast Loading Spinner - Never show 'This video is not available' while resolving */
             <div

@@ -3,6 +3,7 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import { ArrowLeftIcon, HandshakeIcon, LogOutIcon, ShieldCheckIcon } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useR2UploadQueue } from '../../utils/r2UploadQueue';
+import { FALLBACK_SITE_LOGO, useSiteLogo } from '../../utils/siteLogo';
 
 interface AdminLayoutProps {
   title: string;
@@ -12,6 +13,7 @@ interface AdminLayoutProps {
 export function AdminLayout({ title, children }: AdminLayoutProps) {
   const { logout } = useAuth();
   const navigate = useNavigate();
+  const { logoUrl } = useSiteLogo();
   const { jobs } = useR2UploadQueue();
 
   const pendingUploads = jobs.length;
@@ -41,13 +43,15 @@ export function AdminLayout({ title, children }: AdminLayoutProps) {
             Back to Site
           </button>
           <img
-            src="/logo-custom.png"
+            src={logoUrl}
             alt="Marketify"
             onError={(e) => {
-              (e.currentTarget as HTMLImageElement).src =
-                'https://i.ibb.co.com/MxhXk6GR/Background-Eraser-20261024-180032699.png';
+              const img = e.currentTarget as HTMLImageElement;
+              if (img.src !== FALLBACK_SITE_LOGO) {
+                img.src = FALLBACK_SITE_LOGO;
+              }
             }}
-            className="h-7 w-auto object-contain"
+            className="h-8 w-auto object-contain"
           />
 
           {/* Zero Ads Guarantee Badge */}
