@@ -1,13 +1,111 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Home, Flame, Clock, Heart } from 'lucide-react';
+
+function isTextInputElement(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'INPUT') {
+    const type = (el as HTMLInputElement).type?.toLowerCase() || 'text';
+    return !['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'range', 'color'].includes(type);
+  }
+  return false;
+}
 
 export function BottomNav() {
   const location = useLocation();
   const navigate = useNavigate();
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
 
-  // Hide on admin panel routes
-  if (location.pathname.startsWith('/erfan')) {
+  useEffect(() => {
+    const isMobileViewport = () =>
+      window.innerWidth <= 900 || window.matchMedia('(pointer: coarse)').matches;
+
+    const vv = window.visualViewport;
+    let maxHeight = vv ? vv.height : window.innerHeight;
+    let lastHeight = maxHeight;
+    let inputFocused = isTextInputElement(document.activeElement);
+    let focusOutTimer: number | null = null;
+
+    const syncVisibility = () => {
+      if (!isMobileViewport()) {
+        setKeyboardOpen(false);
+        return;
+      }
+      const currentHeight = vv ? vv.height : window.innerHeight;
+      const shrunk = maxHeight - currentHeight > 120;
+      setKeyboardOpen(shrunk || inputFocused);
+    };
+
+    const handleResize = () => {
+      const currentHeight = vv ? vv.height : window.innerHeight;
+      if (currentHeight > maxHeight) {
+        maxHeight = currentHeight;
+      }
+      // On Android, dismissing the keyboard often leaves the input focused;
+      // detect the sudden viewport height rebound so BottomNav reappears immediately.
+      if (currentHeight - lastHeight > 100) {
+        inputFocused = false;
+      }
+      lastHeight = currentHeight;
+      syncVisibility();
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      if (focusOutTimer !== null) {
+        window.clearTimeout(focusOutTimer);
+        focusOutTimer = null;
+      }
+      if (isTextInputElement(e.target)) {
+        inputFocused = true;
+        syncVisibility();
+      }
+    };
+
+    const handleFocusOut = () => {
+      if (focusOutTimer !== null) {
+        window.clearTimeout(focusOutTimer);
+      }
+      focusOutTimer = window.setTimeout(() => {
+        inputFocused = isTextInputElement(document.activeElement);
+        syncVisibility();
+      }, 100);
+    };
+
+    const handleOrientation = () => {
+      window.setTimeout(() => {
+        const h = vv ? vv.height : window.innerHeight;
+        maxHeight = h;
+        lastHeight = h;
+        syncVisibility();
+      }, 250);
+    };
+
+    syncVisibility();
+
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleOrientation);
+    if (vv) {
+      vv.addEventListener('resize', handleResize);
+    }
+
+    return () => {
+      if (focusOutTimer !== null) window.clearTimeout(focusOutTimer);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleOrientation);
+      if (vv) {
+        vv.removeEventListener('resize', handleResize);
+      }
+    };
+  }, []);
+
+  // Hide on admin panel routes or while mobile keyboard is open
+  if (location.pathname.startsWith('/erfan') || keyboardOpen) {
     return null;
   }
 
