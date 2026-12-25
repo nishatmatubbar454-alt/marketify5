@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import compression from 'compression';
 import path from 'path';
@@ -1003,6 +1004,587 @@ async function startServer() {
     writeAds(ads);
     await deleteAdFromFirebase(id);
     res.json({ success: true });
+  });
+
+  // --- Cloudflare R2 Direct Video Upload & Firebase-Synced Settings (Admin Protected) ---
+  const R2_CONFIG_FILE = path.join(DATA_DIR, 'r2-config.enc.json');
+  const R2_DEFAULT_ENDPOINT = 'https://98fbff60f4f36da6d3bd85d415b76922.r2.cloudflarestorage.com';
+  const R2_DEFAULT_BUCKET = 'nxx';
+  const R2_DEFAULT_PUBLIC_URL = 'https://pub-d0e99845cc614a69a82afd6a5bba81d6.r2.dev';
+  const R2_ALLOWED_EXTS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogg', '.mkv']);
+  const R2_ALLOWED_MIME = new Set([
+    'video/mp4',
+    'video/webm',
+    'video/quicktime',
+    'video/x-matroska',
+    'video/ogg',
+    'video/x-m4v',
+    'application/octet-stream'
+  ]);
+  const R2_MAX_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
+
+  interface StoredR2Config {
+    endpoint?: string;
+    bucket?: string;
+    publicUrl?: string;
+    accessKeyId?: string;
+    secretAccessKey?: string;
+    updatedAt: number;
+  }
+
+  let inMemoryR2Config: StoredR2Config | null = null;
+  let lastR2FirebaseSyncAt = 0;
+
+  function encodeRfc3986(str: string): string {
+    return encodeURIComponent(str).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  }
+
+  function sha256Hex(data: string): string {
+    return crypto.createHash('sha256').update(data).digest('hex');
+  }
+
+  function hmacSha256(key: crypto.BinaryLike, data: string): Buffer {
+    return crypto.createHmac('sha256', key).update(data).digest();
+  }
+
+  function getR2EncryptionKey(): Buffer {
+    const envSecret = (process.env.R2_CONFIG_ENC_KEY || '').trim();
+    const authCfg = readAuthConfig();
+    const secretMaterial = envSecret || `${authCfg.salt}:${authCfg.hash}`;
+    return crypto.scryptSync(secretMaterial, 'mk-r2-vault-v1', 32);
+  }
+
+  function encryptR2Secrets(payload: { accessKeyId?: string; secretAccessKey?: string }, updatedAt: number) {
+    const iv = crypto.randomBytes(12);
+    const key = getR2EncryptionKey();
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const plaintext = JSON.stringify(payload);
+    const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return {
+      v: 1,
+      iv: iv.toString('base64'),
+      tag: tag.toString('base64'),
+      data: encrypted.toString('base64'),
+      updatedAt
+    };
+  }
+
+  function decryptR2Secrets(blob: any): { accessKeyId?: string; secretAccessKey?: string } | null {
+    if (!blob || blob.v !== 1 || typeof blob.iv !== 'string' || typeof blob.tag !== 'string' || typeof blob.data !== 'string') {
+      return null;
+    }
+    try {
+      const key = getR2EncryptionKey();
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(blob.iv, 'base64'));
+      decipher.setAuthTag(Buffer.from(blob.tag, 'base64'));
+      const decrypted = Buffer.concat([
+        decipher.update(Buffer.from(blob.data, 'base64')),
+        decipher.final()
+      ]).toString('utf8');
+      const parsed = JSON.parse(decrypted);
+      if (parsed && typeof parsed === 'object') {
+        return {
+          accessKeyId: typeof parsed.accessKeyId === 'string' ? parsed.accessKeyId : undefined,
+          secretAccessKey: typeof parsed.secretAccessKey === 'string' ? parsed.secretAccessKey : undefined
+        };
+      }
+    } catch {}
+    return null;
+  }
+
+  function isSafeR2HttpsUrl(raw: string): boolean {
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:') return false;
+      const host = u.hostname.toLowerCase();
+      if (!host) return false;
+      if (
+        host === 'localhost' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host === '[::1]' ||
+        /^127\./.test(host) ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function isSafeR2Bucket(raw: string): boolean {
+    return /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/i.test(raw) && !raw.includes('..');
+  }
+
+  function readLocalStoredR2Config(): StoredR2Config {
+    if (inMemoryR2Config) return inMemoryR2Config;
+    try {
+      if (fs.existsSync(R2_CONFIG_FILE)) {
+        const raw = JSON.parse(fs.readFileSync(R2_CONFIG_FILE, 'utf-8'));
+        const decrypted = decryptR2Secrets(raw?.vault);
+        inMemoryR2Config = {
+          endpoint: typeof raw?.endpoint === 'string' ? raw.endpoint : undefined,
+          bucket: typeof raw?.bucket === 'string' ? raw.bucket : undefined,
+          publicUrl: typeof raw?.publicUrl === 'string' ? raw.publicUrl : undefined,
+          accessKeyId: decrypted?.accessKeyId,
+          secretAccessKey: decrypted?.secretAccessKey,
+          updatedAt: typeof raw?.updatedAt === 'number' ? raw.updatedAt : 0
+        };
+        return inMemoryR2Config;
+      }
+    } catch {}
+    inMemoryR2Config = { updatedAt: 0 };
+    return inMemoryR2Config;
+  }
+
+  function writeLocalStoredR2Config(cfg: StoredR2Config) {
+    inMemoryR2Config = cfg;
+    const vault = encryptR2Secrets(
+      { accessKeyId: cfg.accessKeyId || '', secretAccessKey: cfg.secretAccessKey || '' },
+      cfg.updatedAt
+    );
+    const diskPayload = {
+      endpoint: cfg.endpoint || '',
+      bucket: cfg.bucket || '',
+      publicUrl: cfg.publicUrl || '',
+      vault,
+      updatedAt: cfg.updatedAt
+    };
+    try {
+      fs.writeFileSync(R2_CONFIG_FILE, JSON.stringify(diskPayload, null, 2), 'utf-8');
+    } catch {}
+    return vault;
+  }
+
+  async function syncR2ConfigToFirebase(cfg: StoredR2Config, vault: any): Promise<boolean> {
+    const publicPayload = JSON.stringify({
+      endpoint: cfg.endpoint || '',
+      bucket: cfg.bucket || '',
+      publicUrl: cfg.publicUrl || '',
+      updatedAt: cfg.updatedAt
+    });
+    const vaultPayload = JSON.stringify(vault);
+
+    const results = await Promise.allSettled(
+      RTDB_ENDPOINTS.map(async (base) => {
+        const [pRes, vRes] = await Promise.all([
+          fetch(`${base}/settings/r2Config.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: publicPayload
+          }),
+          fetch(`${base}/settings/r2Vault.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: vaultPayload
+          })
+        ]);
+        return pRes.ok && vRes.ok;
+      })
+    );
+    return results.some((r) => r.status === 'fulfilled' && r.value === true);
+  }
+
+  async function syncR2ConfigFromFirebase(force = false): Promise<StoredR2Config> {
+    const current = readLocalStoredR2Config();
+    if (!force && Date.now() - lastR2FirebaseSyncAt < 10000) {
+      return current;
+    }
+    lastR2FirebaseSyncAt = Date.now();
+
+    let bestPublic: { endpoint?: string; bucket?: string; publicUrl?: string; updatedAt: number } | null = null;
+    let bestVault: any = null;
+
+    await Promise.allSettled(
+      RTDB_ENDPOINTS.map(async (base) => {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 6000);
+          const [pRes, vRes] = await Promise.all([
+            fetch(`${base}/settings/r2Config.json`, { signal: controller.signal }),
+            fetch(`${base}/settings/r2Vault.json`, { signal: controller.signal })
+          ]).finally(() => clearTimeout(timer));
+
+          if (pRes.ok) {
+            const pData = await pRes.json();
+            if (pData && typeof pData === 'object') {
+              const t = typeof pData.updatedAt === 'number' ? pData.updatedAt : 0;
+              if (!bestPublic || t >= bestPublic.updatedAt) {
+                bestPublic = {
+                  endpoint: typeof pData.endpoint === 'string' && pData.endpoint.trim() ? pData.endpoint.trim() : undefined,
+                  bucket: typeof pData.bucket === 'string' && pData.bucket.trim() ? pData.bucket.trim() : undefined,
+                  publicUrl: typeof pData.publicUrl === 'string' && pData.publicUrl.trim() ? pData.publicUrl.trim() : undefined,
+                  updatedAt: t
+                };
+              }
+            }
+          }
+
+          if (vRes.ok) {
+            const vData = await vRes.json();
+            if (vData && typeof vData === 'object' && vData.v === 1) {
+              const t = typeof vData.updatedAt === 'number' ? vData.updatedAt : 0;
+              if (!bestVault || t >= (bestVault.updatedAt || 0)) {
+                bestVault = vData;
+              }
+            }
+          }
+        } catch {}
+      })
+    );
+
+    const next: StoredR2Config = { ...current };
+    let changed = false;
+
+    if (bestPublic && (bestPublic as any).updatedAt >= (current.updatedAt || 0)) {
+      const bp = bestPublic as { endpoint?: string; bucket?: string; publicUrl?: string; updatedAt: number };
+      if (bp.endpoint && isSafeR2HttpsUrl(bp.endpoint)) next.endpoint = bp.endpoint.replace(/\/+$/, '');
+      if (bp.bucket && isSafeR2Bucket(bp.bucket)) next.bucket = bp.bucket;
+      if (bp.publicUrl && isSafeR2HttpsUrl(bp.publicUrl)) next.publicUrl = bp.publicUrl.replace(/\/+$/, '');
+      next.updatedAt = Math.max(next.updatedAt || 0, bp.updatedAt);
+      changed = true;
+    }
+
+    if (bestVault && (bestVault.updatedAt || 0) >= (current.updatedAt || 0)) {
+      const dec = decryptR2Secrets(bestVault);
+      if (dec) {
+        if (dec.accessKeyId) next.accessKeyId = dec.accessKeyId;
+        if (dec.secretAccessKey) next.secretAccessKey = dec.secretAccessKey;
+        next.updatedAt = Math.max(next.updatedAt || 0, bestVault.updatedAt || 0);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      writeLocalStoredR2Config(next);
+    }
+    return next;
+  }
+
+  function getR2Config() {
+    const stored = readLocalStoredR2Config();
+    const endpoint = (stored.endpoint || process.env.R2_ENDPOINT || R2_DEFAULT_ENDPOINT).trim().replace(/\/+$/, '');
+    const accessKeyId = (stored.accessKeyId || process.env.R2_ACCESS_KEY_ID || '').trim();
+    const secretAccessKey = (stored.secretAccessKey || process.env.R2_SECRET_ACCESS_KEY || '').trim();
+    const bucket = (stored.bucket || process.env.R2_BUCKET_NAME || R2_DEFAULT_BUCKET).trim();
+    const publicUrl = (stored.publicUrl || process.env.R2_PUBLIC_URL || R2_DEFAULT_PUBLIC_URL).trim().replace(/\/+$/, '');
+
+    const missing: string[] = [];
+    if (!endpoint) missing.push('R2_ENDPOINT');
+    if (!bucket) missing.push('R2_BUCKET_NAME');
+    if (!accessKeyId) missing.push('R2_ACCESS_KEY_ID');
+    if (!secretAccessKey) missing.push('R2_SECRET_ACCESS_KEY');
+    if (!publicUrl) missing.push('R2_PUBLIC_URL');
+
+    return {
+      configured: missing.length === 0,
+      missing,
+      endpoint,
+      accessKeyId,
+      secretAccessKey,
+      bucket,
+      publicUrl,
+      updatedAt: stored.updatedAt || 0
+    };
+  }
+
+  function maskSecret(val: string): string {
+    if (!val) return '';
+    if (val.length <= 8) return '••••••••';
+    return `${val.slice(0, 4)}••••••••${val.slice(-4)}`;
+  }
+
+  function createR2PresignedUrl(params: {
+    method: 'PUT' | 'GET' | 'HEAD';
+    endpoint: string;
+    bucket: string;
+    key?: string;
+    accessKeyId: string;
+    secretAccessKey: string;
+    contentType?: string;
+    queryExtra?: Array<[string, string]>;
+    expiresSeconds?: number;
+  }): string {
+    const parsedEndpoint = new URL(params.endpoint);
+    if (parsedEndpoint.protocol !== 'https:') {
+      throw new Error('R2_ENDPOINT must use https://');
+    }
+    const host = parsedEndpoint.host;
+    const region = 'auto';
+    const service = 's3';
+    const expires = params.expiresSeconds || 900;
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const dateStamp = amzDate.slice(0, 8);
+    const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+    const keyParts = params.key ? params.key.split('/') : [];
+    const canonicalUri = '/' + [params.bucket, ...keyParts].map(encodeRfc3986).join('/');
+
+    const headerMap: Record<string, string> = { host };
+    if (params.contentType) headerMap['content-type'] = params.contentType;
+    const headerKeys = Object.keys(headerMap).sort();
+    const canonicalHeaders = headerKeys.map((k) => `${k}:${headerMap[k]}\n`).join('');
+    const signedHeaders = headerKeys.join(';');
+
+    const rawQueryPairs: Array<[string, string]> = [
+      ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+      ['X-Amz-Credential', `${params.accessKeyId}/${credentialScope}`],
+      ['X-Amz-Date', amzDate],
+      ['X-Amz-Expires', String(expires)],
+      ['X-Amz-SignedHeaders', signedHeaders],
+      ...(params.queryExtra || [])
+    ];
+    const queryPairs = rawQueryPairs.sort((a, b) => a[0].localeCompare(b[0]));
+
+    const canonicalQuery = queryPairs
+      .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
+      .join('&');
+
+    const canonicalRequest = [
+      params.method,
+      canonicalUri,
+      canonicalQuery,
+      canonicalHeaders,
+      signedHeaders,
+      'UNSIGNED-PAYLOAD'
+    ].join('\n');
+
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      credentialScope,
+      sha256Hex(canonicalRequest)
+    ].join('\n');
+
+    const kDate = hmacSha256('AWS4' + params.secretAccessKey, dateStamp);
+    const kRegion = hmacSha256(kDate, region);
+    const kService = hmacSha256(kRegion, service);
+    const kSigning = hmacSha256(kService, 'aws4_request');
+    const signature = crypto.createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+
+    return `${parsedEndpoint.origin}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+  }
+
+  // Initial background pull of Firebase-synced R2 settings
+  syncR2ConfigFromFirebase(true).catch(() => {});
+
+  app.get('/api/r2/status', requireAdminAuth, async (_req, res) => {
+    await syncR2ConfigFromFirebase().catch(() => {});
+    const cfg = getR2Config();
+    res.json({
+      success: true,
+      configured: cfg.configured,
+      missing: cfg.missing,
+      bucket: cfg.configured ? cfg.bucket : undefined
+    });
+  });
+
+  app.get('/api/r2/config', requireAdminAuth, async (_req, res) => {
+    await syncR2ConfigFromFirebase(true).catch(() => {});
+    const cfg = getR2Config();
+    res.json({
+      success: true,
+      configured: cfg.configured,
+      missing: cfg.missing,
+      endpoint: cfg.endpoint,
+      bucket: cfg.bucket,
+      publicUrl: cfg.publicUrl,
+      hasAccessKey: Boolean(cfg.accessKeyId),
+      hasSecretKey: Boolean(cfg.secretAccessKey),
+      accessKeyMasked: maskSecret(cfg.accessKeyId),
+      updatedAt: cfg.updatedAt
+    });
+  });
+
+  app.post('/api/r2/config', requireAdminAuth, async (req, res) => {
+    try {
+      const body = req.body || {};
+      const existing = readLocalStoredR2Config();
+      const envFallback = getR2Config();
+
+      const nextEndpoint = typeof body.endpoint === 'string' && body.endpoint.trim()
+        ? body.endpoint.trim().replace(/\/+$/, '')
+        : envFallback.endpoint;
+      const nextBucket = typeof body.bucket === 'string' && body.bucket.trim()
+        ? body.bucket.trim()
+        : envFallback.bucket;
+      const nextPublicUrl = typeof body.publicUrl === 'string' && body.publicUrl.trim()
+        ? body.publicUrl.trim().replace(/\/+$/, '')
+        : envFallback.publicUrl;
+
+      if (!isSafeR2HttpsUrl(nextEndpoint)) {
+        return res.status(400).json({ success: false, error: 'সঠিক https:// R2 Endpoint URL দিন।' });
+      }
+      if (!isSafeR2HttpsUrl(nextPublicUrl)) {
+        return res.status(400).json({ success: false, error: 'সঠিক https:// R2 Public URL দিন।' });
+      }
+      if (!isSafeR2Bucket(nextBucket)) {
+        return res.status(400).json({ success: false, error: 'সঠিক Bucket Name দিন (শুধু অক্ষর, সংখ্যা, - বা .)।' });
+      }
+
+      const incomingAccessKey = typeof body.accessKeyId === 'string' ? body.accessKeyId.trim() : '';
+      const incomingSecretKey = typeof body.secretAccessKey === 'string' ? body.secretAccessKey.trim() : '';
+
+      const updated: StoredR2Config = {
+        endpoint: nextEndpoint,
+        bucket: nextBucket,
+        publicUrl: nextPublicUrl,
+        accessKeyId: incomingAccessKey || existing.accessKeyId || process.env.R2_ACCESS_KEY_ID || '',
+        secretAccessKey: incomingSecretKey || existing.secretAccessKey || process.env.R2_SECRET_ACCESS_KEY || '',
+        updatedAt: Date.now()
+      };
+
+      const vault = writeLocalStoredR2Config(updated);
+      const syncedFirebase = await syncR2ConfigToFirebase(updated, vault);
+      const activeCfg = getR2Config();
+
+      return res.json({
+        success: true,
+        syncedFirebase,
+        configured: activeCfg.configured,
+        missing: activeCfg.missing,
+        endpoint: activeCfg.endpoint,
+        bucket: activeCfg.bucket,
+        publicUrl: activeCfg.publicUrl,
+        hasAccessKey: Boolean(activeCfg.accessKeyId),
+        hasSecretKey: Boolean(activeCfg.secretAccessKey),
+        accessKeyMasked: maskSecret(activeCfg.accessKeyId),
+        updatedAt: activeCfg.updatedAt
+      });
+    } catch {
+      return res.status(500).json({
+        success: false,
+        error: 'Cloudflare R2 সেটিংস সংরক্ষণ করতে সমস্যা হয়েছে।'
+      });
+    }
+  });
+
+  app.post('/api/r2/test', requireAdminAuth, async (_req, res) => {
+    try {
+      await syncR2ConfigFromFirebase().catch(() => {});
+      const cfg = getR2Config();
+      if (!cfg.configured) {
+        return res.status(400).json({
+          success: false,
+          error: `সেটিংস অসম্পূর্ণ (${cfg.missing.join(', ')})।`
+        });
+      }
+      if (!isSafeR2HttpsUrl(cfg.endpoint) || !isSafeR2Bucket(cfg.bucket)) {
+        return res.status(400).json({ success: false, error: 'অবৈধ Endpoint বা Bucket Name।' });
+      }
+
+      const listUrl = createR2PresignedUrl({
+        method: 'GET',
+        endpoint: cfg.endpoint,
+        bucket: cfg.bucket,
+        accessKeyId: cfg.accessKeyId,
+        secretAccessKey: cfg.secretAccessKey,
+        queryExtra: [['list-type', '2'], ['max-keys', '1']],
+        expiresSeconds: 120
+      });
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const testRes = await fetch(listUrl, { signal: controller.signal }).finally(() => clearTimeout(timer));
+
+      if (!testRes.ok) {
+        return res.status(400).json({
+          success: false,
+          error: `সংযোগ ব্যর্থ হয়েছে (Status ${testRes.status})। Access Key, Secret Key বা Bucket Name যাচাই করুন।`
+        });
+      }
+
+      return res.json({
+        success: true,
+        message: `✓ Cloudflare R2 (${cfg.bucket}) এর সাথে সফলভাবে সংযোগ হয়েছে!`
+      });
+    } catch {
+      return res.status(500).json({
+        success: false,
+        error: 'Cloudflare R2 সংযোগ পরীক্ষা ব্যর্থ হয়েছে।'
+      });
+    }
+  });
+
+  app.post('/api/r2/presign', requireAdminAuth, async (req, res) => {
+    try {
+      await syncR2ConfigFromFirebase().catch(() => {});
+      const cfg = getR2Config();
+      if (!cfg.configured) {
+        return res.status(503).json({
+          success: false,
+          error: `Cloudflare R2 কনফিগার করা নেই (${cfg.missing.join(', ')})। Settings পেজে সেট করুন।`
+        });
+      }
+
+      if (!isSafeR2HttpsUrl(cfg.endpoint) || !isSafeR2HttpsUrl(cfg.publicUrl) || !isSafeR2Bucket(cfg.bucket)) {
+        return res.status(500).json({
+          success: false,
+          error: 'Cloudflare R2 কনফিগারেশন সঠিক নয়।'
+        });
+      }
+
+      const { filename, contentType, size } = req.body || {};
+      if (!filename || typeof filename !== 'string') {
+        return res.status(400).json({ success: false, error: 'ভিডিও ফাইলের নাম আবশ্যক।' });
+      }
+
+      const rawExt = path.extname(filename.trim()).toLowerCase();
+      const safeExt = R2_ALLOWED_EXTS.has(rawExt) ? rawExt : '.mp4';
+
+      const numericSize = Number(size);
+      if (!Number.isFinite(numericSize) || numericSize <= 0) {
+        return res.status(400).json({ success: false, error: 'সঠিক ভিডিও ফাইল নির্বাচন করুন।' });
+      }
+      if (numericSize > R2_MAX_BYTES) {
+        return res.status(400).json({ success: false, error: 'ভিডিও ফাইল সর্বোচ্চ ২ GB হতে পারবে।' });
+      }
+
+      const rawMime = typeof contentType === 'string' ? contentType.trim().toLowerCase() : '';
+      const fallbackMimeByExt: Record<string, string> = {
+        '.mp4': 'video/mp4',
+        '.m4v': 'video/mp4',
+        '.webm': 'video/webm',
+        '.mov': 'video/quicktime',
+        '.ogg': 'video/ogg',
+        '.mkv': 'video/x-matroska'
+      };
+      const safeMime = R2_ALLOWED_MIME.has(rawMime)
+        ? rawMime
+        : (fallbackMimeByExt[safeExt] || 'video/mp4');
+
+      const key = `Vid/${Date.now()}_${crypto.randomBytes(6).toString('hex')}${safeExt}`;
+      const uploadUrl = createR2PresignedUrl({
+        method: 'PUT',
+        endpoint: cfg.endpoint,
+        bucket: cfg.bucket,
+        key,
+        accessKeyId: cfg.accessKeyId,
+        secretAccessKey: cfg.secretAccessKey,
+        contentType: safeMime,
+        expiresSeconds: 900
+      });
+
+      const publicUrl = `${cfg.publicUrl}/${key}`;
+      return res.json({
+        success: true,
+        uploadUrl,
+        publicUrl,
+        contentType: safeMime,
+        key
+      });
+    } catch {
+      return res.status(500).json({
+        success: false,
+        error: 'Cloudflare R2 আপলোড লিংক তৈরি করতে সমস্যা হয়েছে।'
+      });
+    }
   });
 
   // --- Dual Firebase Sync & Status API (Admin Protected) ---

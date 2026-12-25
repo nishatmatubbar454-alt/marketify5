@@ -58,6 +58,56 @@ export function Settings() {
   const [isBackupSyncing, setIsBackupSyncing] = useState(false);
   const [backupSyncMsg, setBackupSyncMsg] = useState('');
 
+  // Cloudflare R2 Video Hosting Settings (Firebase-synced; encrypted keys server-side)
+  const [r2Endpoint, setR2Endpoint] = useState('https://98fbff60f4f36da6d3bd85d415b76922.r2.cloudflarestorage.com');
+  const [r2Bucket, setR2Bucket] = useState('nxx');
+  const [r2PublicUrl, setR2PublicUrl] = useState('https://pub-d0e99845cc614a69a82afd6a5bba81d6.r2.dev');
+  const [r2AccessKeyId, setR2AccessKeyId] = useState('');
+  const [r2SecretAccessKey, setR2SecretAccessKey] = useState('');
+  const [r2Meta, setR2Meta] = useState<{
+    configured: boolean;
+    hasAccessKey: boolean;
+    hasSecretKey: boolean;
+    accessKeyMasked: string;
+    missing: string[];
+  }>({
+    configured: false,
+    hasAccessKey: false,
+    hasSecretKey: false,
+    accessKeyMasked: '',
+    missing: []
+  });
+  const [r2Saving, setR2Saving] = useState(false);
+  const [r2Testing, setR2Testing] = useState(false);
+  const [r2Msg, setR2Msg] = useState('');
+  const [r2Error, setR2Error] = useState('');
+
+  React.useEffect(() => {
+    let active = true;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('mk-session-token') : null;
+    fetch('/api/r2/config', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data?.success) return;
+        if (data.endpoint) setR2Endpoint(data.endpoint);
+        if (data.bucket) setR2Bucket(data.bucket);
+        if (data.publicUrl) setR2PublicUrl(data.publicUrl);
+        setR2Meta({
+          configured: Boolean(data.configured),
+          hasAccessKey: Boolean(data.hasAccessKey),
+          hasSecretKey: Boolean(data.hasSecretKey),
+          accessKeyMasked: data.accessKeyMasked || '',
+          missing: Array.isArray(data.missing) ? data.missing : []
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleTriggerBackupSync = async () => {
     setIsBackupSyncing(true);
     setBackupSyncMsg('');
@@ -151,6 +201,78 @@ export function Settings() {
       }, 1200);
     } catch (err) {
       setFbError(err instanceof Error ? err.message : 'Invalid JSON format.');
+    }
+  };
+
+  const handleSaveR2Settings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setR2Saving(true);
+    setR2Msg('');
+    setR2Error('');
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('mk-session-token') : null;
+      const res = await fetch('/api/r2/config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          endpoint: r2Endpoint.trim(),
+          bucket: r2Bucket.trim(),
+          publicUrl: r2PublicUrl.trim(),
+          accessKeyId: r2AccessKeyId.trim(),
+          secretAccessKey: r2SecretAccessKey.trim()
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'R2 সেটিংস সংরক্ষণ ব্যর্থ হয়েছে।');
+      }
+      setR2Endpoint(data.endpoint || r2Endpoint);
+      setR2Bucket(data.bucket || r2Bucket);
+      setR2PublicUrl(data.publicUrl || r2PublicUrl);
+      setR2AccessKeyId('');
+      setR2SecretAccessKey('');
+      setR2Meta({
+        configured: Boolean(data.configured),
+        hasAccessKey: Boolean(data.hasAccessKey),
+        hasSecretKey: Boolean(data.hasSecretKey),
+        accessKeyMasked: data.accessKeyMasked || '',
+        missing: Array.isArray(data.missing) ? data.missing : []
+      });
+      setR2Msg(
+        data.syncedFirebase
+          ? '✓ Cloudflare R2 সেটিংস সব ফায়ারবেসে আপডেট হয়েছে! আগের আপলোড করা ভিডিওগুলো অপরিবর্তিত থাকবে।'
+          : '✓ Cloudflare R2 সেটিংস সার্ভারে সংরক্ষিত হয়েছে! আগের ভিডিওগুলো অপরিবর্তিত থাকবে।'
+      );
+      window.setTimeout(() => setR2Msg(''), 5000);
+    } catch (err) {
+      setR2Error(err instanceof Error ? err.message : 'R2 সেটিংস সংরক্ষণ ব্যর্থ হয়েছে।');
+    } finally {
+      setR2Saving(false);
+    }
+  };
+
+  const handleTestR2Connection = async () => {
+    setR2Testing(true);
+    setR2Msg('');
+    setR2Error('');
+    try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('mk-session-token') : null;
+      const res = await fetch('/api/r2/test', {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || 'R2 সংযোগ পরীক্ষা ব্যর্থ হয়েছে।');
+      }
+      setR2Msg(data.message || '✓ সংযোগ সফল হয়েছে!');
+    } catch (err) {
+      setR2Error(err instanceof Error ? err.message : 'R2 সংযোগ পরীক্ষা ব্যর্থ হয়েছে।');
+    } finally {
+      setR2Testing(false);
     }
   };
 
@@ -260,6 +382,121 @@ export function Settings() {
             >
               Save ImgBB Key
             </button>
+          </form>
+        </section>
+
+        {/* Cloudflare R2 Video Hosting Configuration */}
+        <section className="rounded-xl bg-white p-5 shadow-sm ring-1 ring-black/5 dark:bg-panel dark:ring-white/5 border-l-4 border-orange-500">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[16px] font-semibold text-[#0f0f0f] dark:text-white">
+              Cloudflare R2 Video Hosting
+            </h2>
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                r2Meta.configured
+                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/25'
+              }`}
+            >
+              {r2Meta.configured ? 'Connected / Ready' : 'Keys Needed'}
+            </span>
+          </div>
+          <p className="mt-1 text-[12px] text-[#606060] dark:text-white/50">
+            এখান থেকে R2 Endpoint, Bucket Name, Public URL এবং API Keys পরিবর্তন করলে সাথে সাথে সব ফায়ারবেসে আপডেট হয়ে যাবে। আগে আপলোড করা কোনো ভিডিও কখনো পরিবর্তন বা রিমুভ হবে না—স্বাভাবিক ভিডিওর মতোই চলবে।
+          </p>
+
+          <form onSubmit={handleSaveR2Settings} className="mt-3 space-y-3">
+            <label className="block">
+              <span className="block text-[12px] font-semibold uppercase tracking-wide text-[#606060] dark:text-white/50">
+                R2 Endpoint URL
+              </span>
+              <input
+                type="url"
+                value={r2Endpoint}
+                onChange={(e) => setR2Endpoint(e.target.value)}
+                placeholder="https://<account-id>.r2.cloudflarestorage.com"
+                className="mt-1.5 w-full rounded-md bg-black/5 px-3 py-2.5 font-mono text-[12px] text-[#0f0f0f] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="block text-[12px] font-semibold uppercase tracking-wide text-[#606060] dark:text-white/50">
+                  Bucket Name
+                </span>
+                <input
+                  type="text"
+                  value={r2Bucket}
+                  onChange={(e) => setR2Bucket(e.target.value)}
+                  placeholder="nxx"
+                  className="mt-1.5 w-full rounded-md bg-black/5 px-3 py-2.5 font-mono text-[13px] text-[#0f0f0f] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block text-[12px] font-semibold uppercase tracking-wide text-[#606060] dark:text-white/50">
+                  Public URL (r2.dev / Custom Domain)
+                </span>
+                <input
+                  type="url"
+                  value={r2PublicUrl}
+                  onChange={(e) => setR2PublicUrl(e.target.value)}
+                  placeholder="https://pub-xxxx.r2.dev"
+                  className="mt-1.5 w-full rounded-md bg-black/5 px-3 py-2.5 font-mono text-[12px] text-[#0f0f0f] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className="block text-[12px] font-semibold uppercase tracking-wide text-[#606060] dark:text-white/50">
+                  Access Key ID
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={r2AccessKeyId}
+                  onChange={(e) => setR2AccessKeyId(e.target.value)}
+                  placeholder={r2Meta.hasAccessKey ? `Saved (${r2Meta.accessKeyMasked})` : 'Enter Access Key ID...'}
+                  className="mt-1.5 w-full rounded-md bg-black/5 px-3 py-2.5 font-mono text-[12px] text-[#0f0f0f] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block text-[12px] font-semibold uppercase tracking-wide text-[#606060] dark:text-white/50">
+                  Secret Access Key
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={r2SecretAccessKey}
+                  onChange={(e) => setR2SecretAccessKey(e.target.value)}
+                  placeholder={r2Meta.hasSecretKey ? 'Saved (খালি রাখলে আগেরটি থাকবে)' : 'Enter Secret Access Key...'}
+                  className="mt-1.5 w-full rounded-md bg-black/5 px-3 py-2.5 font-mono text-[12px] text-[#0f0f0f] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white"
+                />
+              </label>
+            </div>
+
+            {r2Error && <p className="text-[12px] text-red-600 dark:text-red-400">{r2Error}</p>}
+            {r2Msg && <p className="text-[12px] font-medium text-emerald-600 dark:text-emerald-400">{r2Msg}</p>}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={r2Saving}
+                className="rounded-md bg-orange-500 px-4 py-2 text-[13px] font-bold text-white hover:bg-orange-600 disabled:opacity-50"
+              >
+                {r2Saving ? 'সংরক্ষণ হচ্ছে...' : 'R2 সেটিংস সেভ ও সিঙ্ক করুন'}
+              </button>
+              <button
+                type="button"
+                onClick={handleTestR2Connection}
+                disabled={r2Testing}
+                className="rounded-md bg-black/10 px-4 py-2 text-[13px] font-semibold text-[#0f0f0f] hover:bg-black/15 disabled:opacity-50 dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+              >
+                {r2Testing ? 'যাচাই হচ্ছে...' : 'সংযোগ টেস্ট করুন'}
+              </button>
+            </div>
           </form>
         </section>
 

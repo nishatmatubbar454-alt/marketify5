@@ -9,5 +9,6 @@ yarn.lock
 .env*
 !.env.example
 data/admin-sessions.json
+data/r2-config.enc.json
 data/backup-*
 .aistudio/
