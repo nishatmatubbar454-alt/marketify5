@@ -1051,7 +1051,7 @@ async function startServer() {
     const envSecret = (process.env.R2_CONFIG_ENC_KEY || '').trim();
     const authCfg = readAuthConfig();
     const secretMaterial = envSecret || `${authCfg.salt}:${authCfg.hash}`;
-    return crypto.scryptSync(secretMaterial, 'mk-r2-vault-v1', 32);
+    return crypto.pbkdf2Sync(secretMaterial, 'mk-r2-vault-v2', 10000, 32, 'sha256');
   }
 
   function encryptR2Secrets(payload: { accessKeyId?: string; secretAccessKey?: string }, updatedAt: number) {
@@ -1062,7 +1062,7 @@ async function startServer() {
     const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
     const tag = cipher.getAuthTag();
     return {
-      v: 1,
+      v: 2,
       iv: iv.toString('base64'),
       tag: tag.toString('base64'),
       data: encrypted.toString('base64'),
@@ -1071,11 +1071,16 @@ async function startServer() {
   }
 
   function decryptR2Secrets(blob: any): { accessKeyId?: string; secretAccessKey?: string } | null {
-    if (!blob || blob.v !== 1 || typeof blob.iv !== 'string' || typeof blob.tag !== 'string' || typeof blob.data !== 'string') {
+    if (!blob || (blob.v !== 2 && blob.v !== 1) || typeof blob.iv !== 'string' || typeof blob.tag !== 'string' || typeof blob.data !== 'string') {
       return null;
     }
     try {
-      const key = getR2EncryptionKey();
+      const envSecret = (process.env.R2_CONFIG_ENC_KEY || '').trim();
+      const authCfg = readAuthConfig();
+      const secretMaterial = envSecret || `${authCfg.salt}:${authCfg.hash}`;
+      const key = blob.v === 2
+        ? getR2EncryptionKey()
+        : crypto.scryptSync(secretMaterial, 'mk-r2-vault-v1', 32);
       const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(blob.iv, 'base64'));
       decipher.setAuthTag(Buffer.from(blob.tag, 'base64'));
       const decrypted = Buffer.concat([
@@ -1228,7 +1233,7 @@ async function startServer() {
 
           if (vRes.ok) {
             const vData = await vRes.json();
-            if (vData && typeof vData === 'object' && vData.v === 1) {
+            if (vData && typeof vData === 'object' && (vData.v === 2 || vData.v === 1)) {
               const t = typeof vData.updatedAt === 'number' ? vData.updatedAt : 0;
               if (!bestVault || t >= (bestVault.updatedAt || 0)) {
                 bestVault = vData;

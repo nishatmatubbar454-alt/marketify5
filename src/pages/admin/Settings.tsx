@@ -225,9 +225,15 @@ export function Settings() {
           secretAccessKey: r2SecretAccessKey.trim()
         })
       });
-      const data = await res.json().catch(() => null);
+      const ct = res.headers.get('content-type') || '';
+      const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
       if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'R2 সেটিংস সংরক্ষণ ব্যর্থ হয়েছে।');
+        throw new Error(
+          data?.error ||
+          (res.status === 401
+            ? 'সেশন মেয়াদোত্তীর্ণ। একবার লগআউট করে আবার লগইন করুন।'
+            : 'R2 সেটিংস সার্ভিস পাওয়া যায়নি।')
+        );
       }
       setR2Endpoint(data.endpoint || r2Endpoint);
       setR2Bucket(data.bucket || r2Bucket);
@@ -264,9 +270,15 @@ export function Settings() {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
-      const data = await res.json().catch(() => null);
+      const ct = res.headers.get('content-type') || '';
+      const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
       if (!res.ok || !data?.success) {
-        throw new Error(data?.error || 'R2 সংযোগ পরীক্ষা ব্যর্থ হয়েছে।');
+        throw new Error(
+          data?.error ||
+          (res.status === 401
+            ? 'সেশন মেয়াদোত্তীর্ণ। একবার লগআউট করে আবার লগইন করুন।'
+            : 'R2 সংযোগ পরীক্ষা ব্যর্থ হয়েছে।')
+        );
       }
       setR2Msg(data.message || '✓ সংযোগ সফল হয়েছে!');
     } catch (err) {

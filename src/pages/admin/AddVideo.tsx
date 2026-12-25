@@ -103,36 +103,49 @@ function getAdminAuthHeaders(): Record<string, string> {
   }
 }
 
-async function runR2UploadJob(jobId: string) {
+async function runR2UploadJob(
+  jobId: string,
+  preSigned?: { uploadUrl: string; publicUrl: string; contentType: string }
+) {
   const job = sharedUploadJobs.find((j) => j.jobId === jobId);
   if (!job) return;
 
   updateJob(jobId, { status: 'uploading', progress: 0, loadedBytes: 0, error: '' });
 
   try {
-    const presignRes = await fetch('/api/r2/presign', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...getAdminAuthHeaders()
-      },
-      body: JSON.stringify({
-        filename: job.file.name,
-        contentType: job.file.type || 'video/mp4',
-        size: job.file.size
-      })
-    });
+    let uploadUrl = preSigned?.uploadUrl || '';
+    let publicUrl = preSigned?.publicUrl || '';
+    let contentType = preSigned?.contentType || '';
 
-    const presignData = await presignRes.json().catch(() => null);
-    if (!presignRes.ok || !presignData?.success || !presignData?.uploadUrl || !presignData?.publicUrl) {
-      throw new Error(presignData?.error || 'Cloudflare R2 আপলোড লিংক পাওয়া যায়নি।');
+    if (!uploadUrl || !publicUrl) {
+      const presignRes = await fetch('/api/r2/presign', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAdminAuthHeaders()
+        },
+        body: JSON.stringify({
+          filename: job.file.name,
+          contentType: job.file.type || 'video/mp4',
+          size: job.file.size
+        })
+      });
+
+      const ct = presignRes.headers.get('content-type') || '';
+      const presignData = ct.includes('application/json')
+        ? await presignRes.json().catch(() => null)
+        : null;
+      if (!presignRes.ok || !presignData?.success || !presignData?.uploadUrl || !presignData?.publicUrl) {
+        throw new Error(
+          presignData?.error ||
+          'Cloudflare R2 আপলোড সার্ভিস পাওয়া যায়নি। দয়া করে অ্যাডমিন প্যানেল থেকে একবার লগআউট করে আবার লগইন করুন এবং Settings এ R2 Key চেক করুন।'
+        );
+      }
+
+      uploadUrl = presignData.uploadUrl;
+      publicUrl = presignData.publicUrl;
+      contentType = presignData.contentType || 'video/mp4';
     }
-
-    const { uploadUrl, publicUrl, contentType } = presignData as {
-      uploadUrl: string;
-      publicUrl: string;
-      contentType: string;
-    };
 
     await new Promise<void>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
@@ -245,7 +258,10 @@ export function AddVideo() {
   useEffect(() => {
     let active = true;
     fetch('/api/r2/status', { headers: getAdminAuthHeaders() })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        const ct = res.headers.get('content-type') || '';
+        return res.ok && ct.includes('application/json') ? res.json() : null;
+      })
       .then((data) => {
         if (!active || !data?.success) return;
         setR2Status({
@@ -328,14 +344,8 @@ export function AddVideo() {
       'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&auto=format&fit=crop&q=60';
     const finalTitle = title.trim() || 'Untitled post';
 
-    // 3rd Option: Direct Cloudflare R2 Upload (instant form submit + background upload & auto-publish)
+    // 3rd Option: Direct Cloudflare R2 Upload (instant 0ms form clear + full background upload & auto-publish)
     if (selectedVideo) {
-      if (r2Status.checked && !r2Status.configured) {
-        return setError(
-          `Cloudflare R2 ক্রেডেনশিয়াল সেট করা নেই (${r2Status.missing.join(', ')})। Settings -> Secrets এ যোগ করুন।`
-        );
-      }
-
       const jobId = `r2_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const newJob: R2UploadJob = {
         jobId,
@@ -356,7 +366,7 @@ export function AddVideo() {
       sharedUploadJobs = [newJob, ...sharedUploadJobs].slice(0, 8);
       emitJobsUpdated();
 
-      // Clear form immediately so admin can submit right away while upload runs in background
+      // Clear form immediately (0ms) so admin can post the next video right away
       if (!id) {
         setTitle('');
         setEmbedInput('');
@@ -366,8 +376,8 @@ export function AddVideo() {
       }
       clearSelectedVideo();
 
-      setSuccessMsg('✓ সাবমিট হয়েছে! ব্যাকগ্রাউন্ডে Cloudflare R2 তে ভিডিও আপলোড হচ্ছে, শেষ হলেই অটো পাবলিশ হবে।');
-      window.setTimeout(() => setSuccessMsg(''), 4500);
+      setSuccessMsg('✓ সাবমিট হয়েছে! ব্যাকগ্রাউন্ডে আপলোড হচ্ছে—শেষ হলেই অটো ইউজার প্যানেলে চলে যাবে।');
+      window.setTimeout(() => setSuccessMsg(''), 4000);
       window.scrollTo({ top: 0, behavior: 'smooth' });
 
       void runR2UploadJob(jobId);
