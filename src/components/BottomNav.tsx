@@ -130,17 +130,18 @@ export function BottomNav() {
       aria-label="Bottom Navigation"
       className="fixed bottom-2 sm:bottom-3 inset-x-0 z-[60] px-2 sm:px-3 flex justify-center pointer-events-none select-none"
     >
-      <div className="pointer-events-auto w-full max-w-[340px] sm:max-w-[370px] mk-nav-surface rounded-full px-2.5 py-1 sm:py-1.5 shadow-[0_8px_24px_rgba(40,25,10,0.14)] border flex items-center justify-between relative transition-all">
+      <div className="pointer-events-auto relative w-full max-w-[325px] sm:max-w-[355px] rounded-full px-2.5 py-1 sm:py-1.5 flex items-center justify-between transition-all">
+        <div className="mk-nav-glow-ring" aria-hidden="true" />
         
         {/* Left: Home & Trending */}
-        <div className="flex items-center justify-around flex-1 pr-0.5">
+        <div className="relative z-10 flex items-center justify-around flex-1 pr-0.5">
           {/* 1. Home */}
           <NavLink
             to="/"
             end
             onClick={() => handleTabClick('/')}
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center min-w-[46px] py-0.5 transition-all duration-150 active:scale-90 group ${
+              `flex flex-col items-center justify-center min-w-[44px] py-0.5 transition-all duration-150 active:scale-90 group ${
                 isActive
                   ? 'text-[#d97706] dark:text-[#f59e0b]'
                   : 'text-[#736c64] hover:text-[#2c2723] dark:text-[#9e9a94] dark:hover:text-white'
@@ -150,12 +151,12 @@ export function BottomNav() {
             {({ isActive }) => (
               <>
                 <div
-                  className={`p-0.5 transition-transform duration-150 group-hover:scale-110 ${
+                  className={`transition-transform duration-150 group-hover:scale-110 ${
                     isActive ? 'scale-105' : ''
                   }`}
                 >
                   <Home
-                    size={17}
+                    size={16}
                     strokeWidth={isActive ? 2.5 : 2}
                     className={isActive ? 'fill-[#d97706]/15 dark:fill-[#f59e0b]/20' : ''}
                   />
@@ -172,7 +173,7 @@ export function BottomNav() {
             to="/trending"
             onClick={() => handleTabClick('/trending')}
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center min-w-[46px] py-0.5 transition-all duration-150 active:scale-90 group ${
+              `flex flex-col items-center justify-center min-w-[44px] py-0.5 transition-all duration-150 active:scale-90 group ${
                 isActive
                   ? 'text-[#ea580c] dark:text-[#fb923c]'
                   : 'text-[#736c64] hover:text-[#2c2723] dark:text-[#9e9a94] dark:hover:text-white'
@@ -182,12 +183,12 @@ export function BottomNav() {
             {({ isActive }) => (
               <>
                 <div
-                  className={`p-0.5 transition-transform duration-150 group-hover:scale-110 ${
+                  className={`transition-transform duration-150 group-hover:scale-110 ${
                     isActive ? 'scale-105' : ''
                   }`}
                 >
                   <Flame
-                    size={17}
+                    size={16}
                     strokeWidth={isActive ? 2.5 : 2}
                     className={isActive ? 'fill-[#ea580c]/15 dark:fill-[#fb923c]/20' : ''}
                   />
@@ -201,34 +202,36 @@ export function BottomNav() {
         </div>
 
         {/* Center: Sleek Elevated Emblem with Custom 3D Logo */}
-        <div className="relative -top-4 sm:-top-4.5 mx-0.5 shrink-0">
-          <button
-            type="button"
-            data-smartlink-target={location.pathname === '/' ? undefined : '/'}
-            onClick={handleCenterClick}
-            aria-label="Marketify Hub"
-            className="w-12 h-12 sm:w-13 sm:h-13 rounded-full border-[2.5px] border-[#c98e28] dark:border-[#e2a233] bg-[#091224] shadow-[0_4px_16px_rgba(201,142,40,0.4)] hover:shadow-[0_6px_20px_rgba(201,142,40,0.5)] flex items-center justify-center cursor-pointer hover:scale-105 active:scale-90 transition-all duration-150 overflow-hidden p-0 group"
-          >
-            <img
-              src="/app-logo.png"
-              alt="Marketify"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src =
-                  'https://i.ibb.co/fVgpTyRP/file-00000000db7881fab842b1c05ce63eaa.png';
-              }}
-              className="w-full h-full object-cover scale-[1.12] group-hover:scale-[1.18] transition-transform duration-150"
-            />
-          </button>
+        <div className="relative z-10 -top-3 sm:-top-3.5 mx-0.5 shrink-0">
+          <div className="mk-nav-logo-glow hover:scale-105 active:scale-90 transition-transform duration-150">
+            <button
+              type="button"
+              data-smartlink-target={location.pathname === '/' ? undefined : '/'}
+              onClick={handleCenterClick}
+              aria-label="Marketify Hub"
+              className="relative z-10 w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#091224] flex items-center justify-center cursor-pointer overflow-hidden p-0 group"
+            >
+              <img
+                src="/app-logo.png"
+                alt="Marketify"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).src =
+                    'https://i.ibb.co/fVgpTyRP/file-00000000db7881fab842b1c05ce63eaa.png';
+                }}
+                className="w-full h-full object-cover scale-[1.12] group-hover:scale-[1.18] transition-transform duration-150"
+              />
+            </button>
+          </div>
         </div>
 
         {/* Right: History & Favourite */}
-        <div className="flex items-center justify-around flex-1 pl-0.5">
+        <div className="relative z-10 flex items-center justify-around flex-1 pl-0.5">
           {/* 3. History */}
           <NavLink
             to="/history"
             onClick={() => handleTabClick('/history')}
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center min-w-[46px] py-0.5 transition-all duration-150 active:scale-90 group ${
+              `flex flex-col items-center justify-center min-w-[44px] py-0.5 transition-all duration-150 active:scale-90 group ${
                 isActive
                   ? 'text-[#2563eb] dark:text-[#60a5fa]'
                   : 'text-[#736c64] hover:text-[#2c2723] dark:text-[#9e9a94] dark:hover:text-white'
@@ -238,12 +241,12 @@ export function BottomNav() {
             {({ isActive }) => (
               <>
                 <div
-                  className={`p-0.5 transition-transform duration-150 group-hover:scale-110 ${
+                  className={`transition-transform duration-150 group-hover:scale-110 ${
                     isActive ? 'scale-105' : ''
                   }`}
                 >
                   <Clock
-                    size={17}
+                    size={16}
                     strokeWidth={isActive ? 2.5 : 2}
                     className={isActive ? 'fill-[#2563eb]/15 dark:fill-[#60a5fa]/20' : ''}
                   />
@@ -260,7 +263,7 @@ export function BottomNav() {
             to="/favorites"
             onClick={() => handleTabClick('/favorites')}
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center min-w-[46px] py-0.5 transition-all duration-150 active:scale-90 group ${
+              `flex flex-col items-center justify-center min-w-[44px] py-0.5 transition-all duration-150 active:scale-90 group ${
                 isActive
                   ? 'text-[#e11d48] dark:text-[#fb7185]'
                   : 'text-[#736c64] hover:text-[#2c2723] dark:text-[#9e9a94] dark:hover:text-white'
@@ -270,12 +273,12 @@ export function BottomNav() {
             {({ isActive }) => (
               <>
                 <div
-                  className={`p-0.5 transition-transform duration-150 group-hover:scale-110 ${
+                  className={`transition-transform duration-150 group-hover:scale-110 ${
                     isActive ? 'scale-105' : ''
                   }`}
                 >
                   <Heart
-                    size={17}
+                    size={16}
                     strokeWidth={isActive ? 2.5 : 2}
                     className={isActive ? 'fill-[#e11d48] text-[#e11d48]' : ''}
                   />

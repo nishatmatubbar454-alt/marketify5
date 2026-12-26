@@ -141,3 +141,332 @@ video::-webkit-media-controls-fullscreen-button {
 video::-moz-full-screen-button {
   display: none !important;
 }
+
+/* Header bottom sequential light beams: Green, then Golden, then Red (one at a time, left to right) */
+@keyframes mk-header-seq-beam {
+  0% {
+    transform: translateX(-100%);
+    opacity: 1;
+  }
+  28% {
+    transform: translateX(250%);
+    opacity: 1;
+  }
+  29%, 100% {
+    transform: translateX(250%);
+    opacity: 0;
+  }
+}
+
+.mk-header-glow-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4.5px;
+  background: rgba(30, 30, 30, 0.22);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.mk-header-beam {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 44%;
+  height: 100%;
+  border-radius: 9999px;
+  opacity: 0;
+  animation: mk-header-seq-beam 7.2s linear infinite;
+  will-change: transform, opacity;
+}
+
+.mk-header-beam-green {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #065f46 15%,
+    #00a844 45%,
+    #00e676 60%,
+    #065f46 88%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px rgba(0, 200, 83, 1), 0 0 18px rgba(5, 150, 105, 0.9);
+  animation-delay: 0s;
+}
+
+.mk-header-beam-gold {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #854d0e 15%,
+    #d97706 45%,
+    #facc15 62%,
+    #b45309 88%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px rgba(245, 158, 11, 1), 0 0 18px rgba(250, 204, 21, 0.9);
+  animation-delay: 2.4s;
+}
+
+.mk-header-beam-red {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #7f1d1d 15%,
+    #dc2626 45%,
+    #ff002b 60%,
+    #991b1b 88%,
+    transparent 100%
+  );
+  box-shadow: 0 0 10px rgba(220, 38, 38, 1), 0 0 18px rgba(255, 0, 43, 0.9);
+  animation-delay: 4.8s;
+}
+
+/* Rotating red & green glowing light around video thumbnails */
+@keyframes mk-video-border-spin {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.mk-video-glow-wrap {
+  position: relative;
+  border-radius: 0.85rem;
+}
+
+/* Outer soft feathered rotating light bleeding naturally into the wallpaper */
+.mk-video-glow-outer {
+  position: absolute;
+  inset: -4px;
+  border-radius: 1.05rem;
+  overflow: hidden;
+  z-index: 0;
+  pointer-events: none;
+  filter: blur(9px);
+  opacity: 0.92;
+}
+
+/* Thin soft mid-seam right along the thumbnail edge so the colors stay clear without hard edges */
+.mk-video-glow-mid {
+  position: absolute;
+  inset: -2px;
+  border-radius: 0.9rem;
+  overflow: hidden;
+  z-index: 0;
+  pointer-events: none;
+  filter: blur(2.5px);
+  opacity: 0.95;
+}
+
+.mk-video-glow-frame {
+  position: relative;
+  z-index: 1;
+  border-radius: 0.78rem;
+  overflow: hidden;
+  background: #000;
+}
+
+/* Inner soft feathered light blending gently onto the thumbnail edge */
+.mk-video-glow-inner-aura {
+  position: absolute;
+  inset: -2px;
+  border-radius: 0.88rem;
+  overflow: hidden;
+  z-index: 6;
+  pointer-events: none;
+  filter: blur(5px);
+  opacity: 0.62;
+  padding: 6px;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.mk-video-glow-outer::before,
+.mk-video-glow-mid::before,
+.mk-video-glow-inner-aura::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 240%;
+  aspect-ratio: 1 / 1;
+  animation: mk-video-border-spin 3.4s linear infinite;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Variant 0: Vivid Red & Green */
+.mk-glow-v0 .mk-video-glow-outer::before,
+.mk-glow-v0 .mk-video-glow-mid::before,
+.mk-glow-v0 .mk-video-glow-inner-aura::before {
+  background: conic-gradient(
+    from 0deg,
+    #00a844 0deg,
+    #00e676 45deg,
+    #00ff55 90deg,
+    #00e676 135deg,
+    #00b248 165deg,
+    #ff1744 180deg,
+    #dc2626 215deg,
+    #ff0033 270deg,
+    #ff1744 315deg,
+    #dc2626 345deg,
+    #00a844 360deg
+  );
+}
+
+/* Variant 1: Electric Blue & Golden Amber */
+.mk-glow-v1 .mk-video-glow-outer::before,
+.mk-glow-v1 .mk-video-glow-mid::before,
+.mk-glow-v1 .mk-video-glow-inner-aura::before {
+  animation-delay: -1.1s;
+  background: conic-gradient(
+    from 0deg,
+    #1d4ed8 0deg,
+    #2563eb 45deg,
+    #38bdf8 90deg,
+    #2563eb 135deg,
+    #1e40af 165deg,
+    #f59e0b 180deg,
+    #d97706 215deg,
+    #facc15 270deg,
+    #ffe600 310deg,
+    #d97706 345deg,
+    #1d4ed8 360deg
+  );
+}
+
+/* Variant 2: Vivid Purple/Magenta & Cyan */
+.mk-glow-v2 .mk-video-glow-outer::before,
+.mk-glow-v2 .mk-video-glow-mid::before,
+.mk-glow-v2 .mk-video-glow-inner-aura::before {
+  animation-delay: -2.2s;
+  background: conic-gradient(
+    from 0deg,
+    #7e22ce 0deg,
+    #a855f7 45deg,
+    #ec4899 95deg,
+    #d946ef 140deg,
+    #9333ea 165deg,
+    #06b6d4 185deg,
+    #0891b2 225deg,
+    #22d3ee 275deg,
+    #06b6d4 320deg,
+    #0284c7 345deg,
+    #7e22ce 360deg
+  );
+}
+
+.mk-video-glow-inner {
+  position: relative;
+  z-index: 1;
+  border-radius: 0.78rem;
+}
+
+/* Rotating golden & yellow glowing light around Bottom Navigation pill */
+.mk-nav-glow-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  background: #422006;
+  box-shadow:
+    0 0 8px rgba(217, 119, 6, 0.4),
+    0 0 10px rgba(250, 204, 21, 0.38),
+    0 6px 18px rgba(40, 25, 10, 0.18);
+}
+
+.mk-nav-glow-ring::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 360px;
+  height: 360px;
+  background: conic-gradient(
+    from 0deg,
+    #854d0e 0deg,
+    #b45309 35deg,
+    #d97706 75deg,
+    #f59e0b 115deg,
+    #713f12 155deg,
+    #2e1a05 170deg,
+    #ca8a04 190deg,
+    #eab308 230deg,
+    #facc15 270deg,
+    #ffe600 310deg,
+    #a16207 345deg,
+    #2e1a05 355deg,
+    #854d0e 360deg
+  );
+  animation: mk-video-border-spin 3.4s linear infinite;
+  will-change: transform;
+}
+
+.mk-nav-glow-ring::after {
+  content: '';
+  position: absolute;
+  inset: 2.5px;
+  border-radius: 9999px;
+  background: #fcf4e1;
+}
+
+html[data-wallpaper="silver"] .mk-nav-glow-ring::after {
+  background: #fafbfe;
+}
+
+/* Matching rotating golden & yellow ring around center floating Marketify crest */
+.mk-nav-logo-glow {
+  position: relative;
+  padding: 2px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: #422006;
+  box-shadow:
+    0 0 8px rgba(250, 204, 21, 0.55),
+    0 3px 12px rgba(180, 83, 9, 0.42);
+}
+
+.mk-nav-logo-glow::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 220%;
+  aspect-ratio: 1 / 1;
+  background: conic-gradient(
+    from 0deg,
+    #92400e 0deg,
+    #d97706 70deg,
+    #facc15 140deg,
+    #ffe600 200deg,
+    #b45309 280deg,
+    #92400e 360deg
+  );
+  animation: mk-video-border-spin 2.8s linear infinite;
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mk-header-beam,
+  .mk-video-glow-outer::before,
+  .mk-video-glow-mid::before,
+  .mk-video-glow-inner-aura::before,
+  .mk-nav-glow-ring::before,
+  .mk-nav-logo-glow::before {
+    animation: none;
+  }
+}
+

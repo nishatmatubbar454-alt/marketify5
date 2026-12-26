@@ -245,7 +245,31 @@ export function useAds() {
     };
   }, []);
 
-  // All active banner & in-feed ads, newest-updated first so newly added/edited banners display immediately
+  // Active standard banner ads (banner_468x60), newest-updated first
+  const standardBanners = useMemo(() => {
+    return ads
+      .filter(
+        (a) =>
+          a.type === 'banner_468x60' &&
+          a.status === 'on' &&
+          Boolean(a.script?.trim())
+      )
+      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  }, [ads]);
+
+  // Active native / in-feed banner ads (in_feed), newest-updated first
+  const nativeBanners = useMemo(() => {
+    return ads
+      .filter(
+        (a) =>
+          a.type === 'in_feed' &&
+          a.status === 'on' &&
+          Boolean(a.script?.trim())
+      )
+      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  }, [ads]);
+
+  // All active banner & in-feed ads, newest-updated first (kept for backward compatibility)
   const banners = useMemo(() => {
     return ads
       .filter(
@@ -270,7 +294,7 @@ export function useAds() {
     return ads.filter((a) => a.type === 'smart_link');
   }, [ads]);
 
-  return { ads, banner, banners, socialBars, smartLinks, loading: false };
+  return { ads, banner, banners, standardBanners, nativeBanners, socialBars, smartLinks, loading: false };
 }
 
 export async function saveAd(ad: Ad) {

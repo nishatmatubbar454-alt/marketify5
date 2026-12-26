@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AppLockProvider } from './contexts/AppLockContext';
@@ -24,6 +24,7 @@ import { UploadQueue } from './pages/admin/UploadQueue';
 import { AdsManagement } from './pages/admin/AdsManagement';
 import { Settings } from './pages/admin/Settings';
 import { DeviceAnalytics } from './pages/admin/DeviceAnalytics';
+import { LiveVisitors } from './pages/admin/LiveVisitors';
 import { RecycleBin } from './pages/admin/RecycleBin';
 
 function RequireRole({ children }: { children: React.ReactNode }) {
@@ -40,11 +41,18 @@ function AdminEntry() {
   if (loading) {
     return <div className="min-h-screen grid place-items-center bg-[#0f0f0f] text-white/50 text-sm">যাচাই করা হচ্ছে...</div>;
   }
-  if (session && session.role === 'admin') return <Navigate to="/erfan/dashboard" replace />;
+  if (session && session.role === 'admin') return <Navigate to="/erfan/add" replace />;
   return <Login />;
 }
 
 import { trackDevicePresence, recordAppInstall } from './utils/analytics';
+import { useVisitorTracking } from './utils/visitorTracker';
+
+function VisitorTracker() {
+  const { pathname } = useLocation();
+  useVisitorTracking(pathname);
+  return null;
+}
 
 export function App() {
   React.useEffect(() => {
@@ -64,6 +72,7 @@ export function App() {
         <AppLockProvider>
           <AppLockScreen />
           <BrowserRouter>
+          <VisitorTracker />
           <SocialBarAds />
           <SmartLinkHandler />
           <Routes>
@@ -110,6 +119,14 @@ export function App() {
               element={
                 <RequireRole>
                   <AddVideo />
+                </RequireRole>
+              }
+            />
+            <Route
+              path="/erfan/visitors"
+              element={
+                <RequireRole>
+                  <LiveVisitors />
                 </RequireRole>
               }
             />

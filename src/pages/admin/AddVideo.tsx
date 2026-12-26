@@ -222,29 +222,9 @@ export function AddVideo() {
           </p>
 
           <div className="space-y-3">
-            <Field label="1. Embed Link">
-              <textarea
-                value={embedInput}
-                onChange={(e) => setEmbedInput(e.target.value)}
-                rows={2}
-                placeholder="Embed URL or iframe..."
-                className="w-full rounded-md bg-black/5 px-2.5 py-1.5 text-[12px] text-[#0f0f0f] placeholder:text-[#909090] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white dark:placeholder:text-white/30 resize-none"
-              />
-            </Field>
-
-            <Field label="2. Website Link">
-              <input
-                type="url"
-                value={websiteUrl}
-                onChange={(e) => setWebsiteUrl(e.target.value)}
-                placeholder="https://..."
-                className="h-9 w-full rounded-md bg-black/5 px-2.5 text-[13px] text-[#0f0f0f] placeholder:text-[#909090] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white dark:placeholder:text-white/30"
-              />
-            </Field>
-
             <div>
               <span className="block text-[11px] font-semibold text-[#505050] dark:text-white/60 mb-1">
-                3. Direct Video Upload (Cloudflare R2)
+                1. Direct Video Upload (Cloudflare R2)
               </span>
 
               {selectedVideo ? (
@@ -288,6 +268,26 @@ export function AddVideo() {
                 className="hidden"
               />
             </div>
+
+            <Field label="2. Website Link">
+              <input
+                type="url"
+                value={websiteUrl}
+                onChange={(e) => setWebsiteUrl(e.target.value)}
+                placeholder="https://..."
+                className="h-9 w-full rounded-md bg-black/5 px-2.5 text-[13px] text-[#0f0f0f] placeholder:text-[#909090] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white dark:placeholder:text-white/30"
+              />
+            </Field>
+
+            <Field label="3. Embed Link">
+              <textarea
+                value={embedInput}
+                onChange={(e) => setEmbedInput(e.target.value)}
+                rows={2}
+                placeholder="Embed URL or iframe..."
+                className="w-full rounded-md bg-black/5 px-2.5 py-1.5 text-[12px] text-[#0f0f0f] placeholder:text-[#909090] focus:outline-none focus:ring-1 focus:ring-brand dark:bg-white/10 dark:text-white dark:placeholder:text-white/30 resize-none"
+              />
+            </Field>
           </div>
         </div>
 

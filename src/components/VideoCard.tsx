@@ -8,7 +8,16 @@ import { addHistory, getFavorites, getOptimizedThumbnail, toggleFavorite } from 
 import { bumpVideoCounter } from '../hooks/useVideos';
 import { usePeriodicNow } from '../hooks/usePeriodicNow';
 
-export const VideoCard = React.memo(function VideoCard({ video, priority = false }: { video: Video; priority?: boolean }) {
+export const VideoCard = React.memo(function VideoCard({
+  video,
+  priority = false,
+  glowVariant = 0
+}: {
+  video: Video;
+  priority?: boolean;
+  glowVariant?: number;
+}) {
+  const safeVariant = ((glowVariant % 3) + 3) % 3;
   const [favorite, setFavorite] = useState(() => getFavorites().includes(video.id));
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState('');
@@ -80,28 +89,35 @@ export const VideoCard = React.memo(function VideoCard({ video, priority = false
 
   return (
     <article className="relative">
-      {isExternal ? (
-        <a
-          href={externalHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={handleExternalClick}
-          className="group block overflow-hidden rounded-xl bg-black cursor-pointer select-none transition-transform duration-75 active:scale-[0.98]"
-          aria-label={video.title}
-        >
-          {thumbnailContent}
-        </a>
-      ) : (
-        <Link
-          to={`/video/${video.id}`}
-          state={{ video }}
-          onClick={handleInternalClick}
-          className="group block overflow-hidden rounded-xl bg-black cursor-pointer select-none transition-transform duration-75 active:scale-[0.98]"
-          aria-label={video.title}
-        >
-          {thumbnailContent}
-        </Link>
-      )}
+      <div className={`mk-video-glow-wrap mk-glow-v${safeVariant} transition-transform duration-75 active:scale-[0.98]`}>
+        <div className="mk-video-glow-outer" aria-hidden="true" />
+        <div className="mk-video-glow-mid" aria-hidden="true" />
+        <div className="mk-video-glow-frame">
+          {isExternal ? (
+            <a
+              href={externalHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handleExternalClick}
+              className="mk-video-glow-inner group block overflow-hidden bg-black cursor-pointer select-none"
+              aria-label={video.title}
+            >
+              {thumbnailContent}
+            </a>
+          ) : (
+            <Link
+              to={`/video/${video.id}`}
+              state={{ video }}
+              onClick={handleInternalClick}
+              className="mk-video-glow-inner group block overflow-hidden bg-black cursor-pointer select-none"
+              aria-label={video.title}
+            >
+              {thumbnailContent}
+            </Link>
+          )}
+          <div className="mk-video-glow-inner-aura" aria-hidden="true" />
+        </div>
+      </div>
 
       <button
         type="button"
@@ -111,7 +127,7 @@ export const VideoCard = React.memo(function VideoCard({ video, priority = false
           notify(added ? 'Added to favorites' : 'Removed from favorites');
         }}
         aria-label={favorite ? 'Remove from favorites' : 'Add to favorites'}
-        className={`absolute left-2 top-2 grid h-9 w-9 place-items-center rounded-full text-white shadow-md transition-all duration-100 ease-out active:scale-90 ${
+        className={`absolute left-2.5 top-2.5 z-20 grid h-9 w-9 place-items-center rounded-full text-white shadow-md transition-all duration-100 ease-out active:scale-90 ${
           favorite ? 'bg-red-600' : 'bg-black/60 hover:bg-black/80'
         }`}
       >

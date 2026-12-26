@@ -156,13 +156,18 @@ export function Header() {
             <SearchIcon size={22} />
           </button>
         </div>
+        <div className="mk-header-glow-line" aria-hidden="true">
+          <span className="mk-header-beam mk-header-beam-green" />
+          <span className="mk-header-beam mk-header-beam-gold" />
+          <span className="mk-header-beam mk-header-beam-red" />
+        </div>
       </header>
 
       {/* Live Search Modal Overlay */}
       {searchOpen && (
         <div className="fixed inset-0 z-50 mk-wallpaper-overlay text-[#0f0f0f] flex flex-col animate-in fade-in duration-150">
           {/* Top Search Input Bar */}
-          <div className="mk-header-surface border-b">
+          <div className="relative mk-header-surface border-b">
             <div className="mx-auto flex h-14 w-full max-w-[1100px] items-center gap-2 px-2.5">
               <button
                 type="button"
@@ -192,6 +197,11 @@ export function Header() {
                   </button>
                 )}
               </form>
+            </div>
+            <div className="mk-header-glow-line" aria-hidden="true">
+              <span className="mk-header-beam mk-header-beam-green" />
+              <span className="mk-header-beam mk-header-beam-gold" />
+              <span className="mk-header-beam mk-header-beam-red" />
             </div>
           </div>
 

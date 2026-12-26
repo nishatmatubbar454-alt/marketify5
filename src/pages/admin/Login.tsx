@@ -19,7 +19,7 @@ export function Login() {
     setError('');
     try {
       await login(password.trim());
-      navigate('/erfan/dashboard');
+      navigate('/erfan/add');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed.');
     } finally {

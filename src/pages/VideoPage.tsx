@@ -238,7 +238,7 @@ export function VideoPage() {
     <div className="min-h-screen w-full bg-transparent">
       <Header />
       <main className="mx-auto w-full max-w-[1100px] px-2 pb-28 sm:pb-32 pt-2">
-        <BannerAd />
+        <BannerAd kind="banner" />
 
         <section className="mt-2 overflow-hidden rounded-lg mk-card-surface shadow-sm">
           {isResolving ? (
@@ -396,7 +396,7 @@ export function VideoPage() {
 
         {/* Banner Ad directly below main video player card (as it was originally) */}
         <div className="mt-2 mb-2">
-          <BannerAd />
+          <BannerAd kind="banner" />
         </div>
 
         {/* 2-column Side-by-Side Related Videos Grid */}
@@ -406,7 +406,12 @@ export function VideoPage() {
               <RelatedVideoCard video={v} />
               {(index + 1) % 2 === 0 && (
                 <div className="col-span-2 my-1">
-                  <BannerAd />
+                  <BannerAd kind="banner" />
+                </div>
+              )}
+              {(index + 1) % 3 === 0 && (
+                <div className="col-span-2 my-1">
+                  <BannerAd kind="native" slot={Math.floor(index / 3)} />
                 </div>
               )}
             </React.Fragment>

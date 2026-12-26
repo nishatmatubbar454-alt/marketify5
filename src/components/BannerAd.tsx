@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useAds } from '../hooks/useAds';
 
 let globalBannerSlotCounter = 0;
+let globalNativeSlotCounter = 0;
 
 interface DetectedDimensions {
   width: number | null;
@@ -70,24 +71,38 @@ function buildAdBodyMarkup(raw: string, widthHint: number | null, heightHint: nu
   return `<script>${trimmed}</script>`;
 }
 
-export const BannerAd = React.memo(function BannerAd({ slot }: { slot?: number }) {
-  const { banners } = useAds();
+export const BannerAd = React.memo(function BannerAd({
+  slot,
+  kind = 'banner'
+}: {
+  slot?: number;
+  kind?: 'banner' | 'native' | 'all';
+}) {
+  const { banners, standardBanners, nativeBanners } = useAds();
   const { pathname } = useLocation();
   const containerRef = useRef<HTMLDivElement>(null);
   const instanceToken = useId();
   const autoSlotRef = useRef<number | null>(null);
   if (autoSlotRef.current === null) {
-    autoSlotRef.current = globalBannerSlotCounter++;
+    autoSlotRef.current =
+      kind === 'native' ? globalNativeSlotCounter++ : globalBannerSlotCounter++;
   }
 
   // CRITICAL: Never render banner ads inside Admin Panel
   const isAdminRoute = pathname.startsWith('/admin') || pathname.startsWith('/erfan');
 
+  const pool =
+    kind === 'native'
+      ? nativeBanners
+      : kind === 'all'
+        ? banners
+        : standardBanners;
+
   const assignedAd = useMemo(() => {
-    if (isAdminRoute || banners.length === 0) return undefined;
-    const idx = (slot !== undefined ? slot : autoSlotRef.current!) % banners.length;
-    return banners[idx];
-  }, [isAdminRoute, banners, slot]);
+    if (isAdminRoute || pool.length === 0) return undefined;
+    const idx = (slot !== undefined ? slot : autoSlotRef.current!) % pool.length;
+    return pool[idx];
+  }, [isAdminRoute, pool, slot]);
 
   const dims = useMemo(() => {
     return assignedAd?.script ? detectAdDimensions(assignedAd.script) : { width: null, height: null };

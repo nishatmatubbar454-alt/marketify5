@@ -172,8 +172,11 @@ export function Home() {
         <div className="space-y-3">
           {visibleList.map((video, index) => (
             <div key={video.id} className="space-y-1.5">
-              <VideoCard video={video} priority={index < 2} />
-              <BannerAd />
+              <VideoCard video={video} priority={index < 2} glowVariant={index} />
+              <BannerAd kind="banner" />
+              {(index + 1) % 3 === 0 && (
+                <BannerAd kind="native" slot={Math.floor(index / 3)} />
+              )}
             </div>
           ))}
         </div>
